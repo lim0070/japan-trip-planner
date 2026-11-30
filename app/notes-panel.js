@@ -4,7 +4,7 @@ import { changeNote, readNotes } from "./storage/db.js";
 const sessionKey = "japan-notes-editor";
 const newKey = ":new";
 
-export function createNotesPanel({ esc, findBranches }) {
+export function createNotesPanel({ esc, findBranches, pastePlaces }) {
   let root, notes = null, editor = null, active = null;
   let query = "", issue = "", saving = false, draftsStored = true, readGeneration = 0;
   let conflicts = false, refreshList = null;
@@ -44,7 +44,7 @@ export function createNotesPanel({ esc, findBranches }) {
   }
 
   function list() {
-    root.innerHTML = `<header class="notes-heading"><h1>Notes</h1><button type="button" class="primary" data-note-new>New note</button></header>
+    root.innerHTML = `<header class="notes-heading"><h1>Notes</h1><div class="actions"><button type="button" data-paste-places>Paste places</button><button type="button" class="primary" data-note-new>New note</button></div></header>
       <p class="muted">Your notes are saved in this browser and available offline.</p>
       <label for="note-search">Find notes</label>
       <input id="note-search" type="search" maxlength="160" autocomplete="off">
@@ -75,6 +75,7 @@ export function createNotesPanel({ esc, findBranches }) {
         query.trim() ? "No notes match this search." : "Save text, addresses or links to find them here later."}</li>`;
     };
     search.oninput = () => { query = search.value; refreshList(); };
+    root.querySelector("[data-paste-places]").onclick = pastePlaces;
     root.querySelector("[data-note-new]").onclick = () => {
       open(newKey);
       draw();

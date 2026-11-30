@@ -1,5 +1,5 @@
 const PREFIX = "japan-trip-planner-shell-",
-  CACHE = PREFIX + "v59";
+  CACHE = PREFIX + "v60";
 const FILES = [
   "./",
   "index.html",
@@ -9,6 +9,9 @@ const FILES = [
   "spending-editor.js",
   "fit-stop-panel.js",
   "notes-panel.js",
+  "paste-places-panel.js",
+  "core/pasted-spots.js",
+  "core/paste-places.js",
   "reel-list-panel.js",
   "reel-connection.js",
   "core/reel-lists.js",

@@ -9,6 +9,7 @@ export {
   categoryFor,
 } from "./shopping-catalog.js";
 export function badge(p) {
+  if (p.key.startsWith("manual:")) return "●";
   if (!p.shopping) return p.key.startsWith("saunachelin:") ? "♨" : "食";
   const workman = {
     workman: "W",

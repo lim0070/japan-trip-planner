@@ -1946,3 +1946,9 @@ body[data-theme="dark"] .discover-stage #map.regional-map-active {
 .reel-source { margin: .75rem 0; }
 .reel-evidence { padding-inline-start: 1.2rem; overflow-wrap: anywhere; }
 .reel-card { overflow-wrap: anywhere; }
+
+.paste-places textarea { width: 100%; resize: vertical; }
+.paste-preview { margin: 0; padding: 0; list-style: none; }
+.paste-preview li { border-top: 1px solid var(--line); padding: 8px 0; overflow-wrap: anywhere; }
+.paste-preview li p, .paste-preview li label { margin: 4px 0; }
+.paste-details { white-space: pre-line; }
