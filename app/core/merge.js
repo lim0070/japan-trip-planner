@@ -8,7 +8,7 @@ import {
   validateNotes,
   validateState,
 } from "./contracts.js";
-export const appVersion = "2.14.0";
+export const appVersion = "2.15.0";
 export function backup(s, tripId = null, aliases = new Map(), notes = [], spending = [], reelList = null) {
   const data = clone(s);
   delete data.imports;

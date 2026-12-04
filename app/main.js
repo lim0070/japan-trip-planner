@@ -2,6 +2,7 @@ import { airportTimetableCheck, optimizedTransit } from "./core/planner-timetabl
 import { createTramTools } from "./hakodate-tram-tools.js";
 import { applyTripUpdate, dayAfterTripUpdate, legacyCopyLink, previewTripUpdate, projectCopyUpdate, tripUpdateBase } from "./core/trip-update.js";
 import { showTripUpdate } from "./trip-update-ui.js";
+import { createOwnerTrips } from "./owner-trips.js";
 import { createReelPanel } from "./reel-list-panel.js";
 import { createNotesPanel } from "./notes-panel.js";
 import { openPastePlaces } from "./paste-places-panel.js";
@@ -21,6 +22,7 @@ import { createDirectionsPanel } from "./directions-panel.js";
 import { findDirectionStation, jorudanDirections, jorudanHome } from "./core/direction-search.js";
 import { foodSymbolId, shopIcons, roundShopIcons } from "./map-symbols.js";
 import { choiceLayers, choiceLabel, choiceOptions, choiceVisible, chooseAll, chooseOne, layerChoices } from "./core/layer-choices.js";
+import { createCityAreas } from "./city-areas.js";
 import { createCalendarTools } from "./calendar-tools.js";
 import { createStationTools } from "./station-tools.js";
 import { createTransitTools } from "./transit-tools.js";
@@ -270,7 +272,7 @@ function theme() {
       : state.settings.theme;
   document.documentElement.dataset.theme = document.body.dataset.theme;
 }
-async function commit(fn, { redraw = true, tripUpdateBases = [], notesToMerge = [], spendingToMerge = [], reelsToMerge = null } = {}) {
+async function commit(fn, { redraw = true, tripUpdateBases = [], notesToMerge = [], spendingToMerge = [], reelsToMerge = null, protectVisitPhotos = false } = {}) {
   if (busy) {
     toast("Please wait for the current save.");
     return false;
@@ -287,16 +289,19 @@ async function commit(fn, { redraw = true, tripUpdateBases = [], notesToMerge = 
     M.reconcile(next);
     validateState(next);
     pending = next;
-    await DB.save(next, tripUpdateBases, notesToMerge, spendingToMerge, reelsToMerge);
+    await DB.save(next, tripUpdateBases, notesToMerge, spendingToMerge, reelsToMerge, protectVisitPhotos);
     state = next;
     pending = null;
     $("error").hidden = true;
     theme();
     if (redraw) render();
     saved = true;
+    ownerTrips.changed();
     return true;
   } catch (e) {
+    if (protectVisitPhotos) pending = null;
     error("Changes were not saved. " + e.message);
+    if (protectVisitPhotos) throw e;
     return false;
   } finally {
     busy = false;
@@ -461,6 +466,7 @@ const localPlanning = createLocalPlanning({
     navigate("spots");
   },
 });
+const cityAreas = createCityAreas({ getState: () => state, getTrip: trip, getPlaces: allPlaces, sourceVersion, modal, close, setupForm, footer, commit, render, esc, toast });
 const calendar = createCalendarTools({ esc, modal, getDay: day, getState: () => state, render });
 const nowMode = createNowMode({
   getState: () => state, getDay: day, selectDay: openDay, commit, modal, footer, setupForm, close, esc, phonePlan, showRainObservation: calendar.observationDialog,
@@ -485,6 +491,12 @@ const transitTools = createTransitTools({
   getState: () => state, getDay: day, commit, modal, close, setupForm, footer, esc, val, stationTools,
 });
 const tramTools = createTramTools({ esc, modal, footer, setupForm, render, toast });
+const ownerTrips = createOwnerTrips({
+  getState:()=>state,selectedTrip:trip,modal,esc,commit,checkRevision:DB.currentRevisionMatches,
+  canPull:()=>ready && !pending && !busy && (!$("dialog").open || Boolean($("owner-panel"))),
+  openTrip(id) { close();activeTrip=id;pickContext();navigate("day"); },
+  exportLocal(data) { download(data,"japan-trip-before-sync.json"); },
+});
 const reelsPanel = createReelPanel({ esc, modal, close, addPlace, showPin, render, visible:() => screen === "spots" });
 const fitStopPanel = createFitStopPanel({ getState: () => state, getDay: day, getPlaces: allPlaces,
   getRouter: () => tramTools.router(), modal, esc, timeMinute,
@@ -527,6 +539,7 @@ function showTripChecks(chosen = trip()) {
 }
 function render() {
   if (!ready) return;
+  ownerTrips.setupLink();
   reelsPanel.handoff(location.hash);
   if ($("discover-controls")) controlsOpen = $("discover-controls").open;
   if ($("filters")) discover.open = $("filters").open;
@@ -581,7 +594,7 @@ function render() {
 }
 function renderTrips() {
   $("content").innerHTML =
-    `<section class="narrow"><div class="toolbar"><div><h1>Your Japan trips</h1><p class="muted">A notebook for the places along the way.</p></div><div class="actions"><button data-action="open-today">Today</button><button class="primary" data-action="new-trip">New trip</button></div></div><section class="map-entry" aria-label="Sauna, food and shopping map"><h2>Sauna, food & shopping</h2><p>Show all three layers together. Find places, save them or add them to a trip.</p><div class="actions"><button class="primary" data-action="discover">Explore map</button><button data-action="discover-source" data-id="saunachelin">Browse saunas</button><button data-action="discover-source" data-id="tabelog">Browse food</button><button data-action="discover-source" data-id="shopping">Browse shopping</button></div>${originalApps()}</section>${state.trips.map((t) => `<article class="trip-row"><div><h2>${esc(t.name)}</h2><p class="muted">${esc(t.startDate)} – ${esc(t.endDate)} · Japan time</p><small>${t.dayIds.length} days · ${state.stops.filter((s) => s.tripId === t.id).length} visits${t.unassignedStopIds.length ? " · " + t.unassignedStopIds.length + " unassigned" : ""}</small>${calendar.tripSection(t)}</div><div class="actions"><button class="primary" data-action="open-trip" data-id="${t.id}">Open trip</button><button data-action="edit-trip" data-id="${t.id}">Edit dates</button><button data-action="trip-checks" data-id="${t.id}">Still to check</button>${localPlanning.tripButtons(t)}${together.tripButtons(t)}</div></article>`).join("") || '<div class="empty"><h2>Where will you go?</h2><p>Create a trip with your dates, then add places from Discover or your own notes.</p></div>'}<div class="section-divider"><h3>Try a sample week</h3><p class="muted">January 11–17, 2027: Tokyo, Sendai, Yamagata and Matsushima. These are list-only destination placeholders, not a verified route or winter travel advice. Hakodate is a later extension.</p><button data-action="sample">Create sample week</button></div><p class="attribution">Trips stay in this browser. Export a backup before travelling or clearing browser storage.</p></section>`;
+    `<section class="narrow"><div class="toolbar"><div><h1>Your Japan trips</h1>${ownerTrips.statusLine()}</div><div class="actions">${ownerTrips.signInButton()}<button data-action="open-today">Today</button><button class="primary" data-action="new-trip">New trip</button></div></div><section class="map-entry" aria-label="Sauna, food and shopping map"><h2>Sauna, food & shopping</h2><p>Show all three layers together. Find places, save them or add them to a trip.</p><div class="actions"><button class="primary" data-action="discover">Explore map</button><button data-action="discover-source" data-id="saunachelin">Browse saunas</button><button data-action="discover-source" data-id="tabelog">Browse food</button><button data-action="discover-source" data-id="shopping">Browse shopping</button></div>${originalApps()}</section>${state.trips.map((t) => `<article class="trip-row"><div><h2>${esc(t.name)}</h2><p class="muted">${esc(t.startDate)} – ${esc(t.endDate)} · Japan time</p><small>${t.dayIds.length} days · ${state.stops.filter((s) => s.tripId === t.id).length} visits${t.unassignedStopIds.length ? " · " + t.unassignedStopIds.length + " unassigned" : ""}</small>${calendar.tripSection(t)}</div><div class="actions"><button class="primary" data-action="open-trip" data-id="${t.id}">Open trip</button><button data-action="edit-trip" data-id="${t.id}">Edit dates</button><button data-action="trip-checks" data-id="${t.id}">Still to check</button>${localPlanning.tripButtons(t)}${together.tripButtons(t)}</div></article>`).join("") || '<div class="empty"><h2>Where will you go?</h2><p>Create a trip with your dates, then add places from Discover or your own notes.</p></div>'}<div class="section-divider"><h3>Try a sample week</h3><p class="muted">January 11–17, 2027: Tokyo, Sendai, Yamagata and Matsushima. These are list-only destination placeholders, not a verified route or winter travel advice. Hakodate is a later extension.</p><button data-action="sample">Create sample week</button></div><p class="attribution">Export a backup before travelling or clearing browser storage.</p></section>`;
 }
 function editTrip(existing) {
   $("dialog").dataset.trip = existing?.id || "";
@@ -1163,7 +1176,7 @@ function renderDay() {
   const rows = M.schedule(state, d),
     warnings = M.warnings(state, d, t);
   $("content").innerHTML =
-    `<div class="toolbar"><div><h1>${esc(t.name)}</h1><small>All planning times are in Japan (Asia/Tokyo).</small></div><div class="actions">${context()}<button data-action="edit-trip" data-id="${t.id}">Trip details</button><button data-action="trip-checks">Still to check</button><button data-action="export-trip">Export trip</button><button data-action="export-trip-zip">Trip + offline source ZIP</button><button data-action="handoff-day">Day in Google Maps</button><button data-action="open-today">Today</button><button data-action="edit-day-label">Label day</button><button data-action="print-day">Printable day</button></div></div>${localPlanning.daySection(d)}<div class="date-strip" aria-label="Trip days">${t.dayIds
+    `<div class="toolbar"><div><h1>${esc(t.name)}</h1><small>All planning times are in Japan (Asia/Tokyo).</small></div><div class="actions">${context()}<button data-action="edit-trip" data-id="${t.id}">Trip details</button><button data-action="trip-checks">Still to check</button><button data-action="export-trip">Export trip</button><button data-action="export-trip-zip">Trip + offline source ZIP</button><button data-action="handoff-day">Day in Google Maps</button><button data-action="open-today">Today</button><button data-action="edit-day-label">Label day</button><button data-action="print-day">Printable day</button></div></div>${cityAreas.section(t)}${localPlanning.daySection(d)}<div class="date-strip" aria-label="Trip days">${t.dayIds
       .map((id, i) => {
         const date = state.days.find((d) => d.id === id);
         return `<button data-action="select-day" data-id="${id}" class="${id === activeDay ? "selected" : ""}">Day ${i + 1}<small>${date.date.slice(5)}${date.label ? " · " + esc(date.label) : ""}</small></button>`;
@@ -1172,7 +1185,7 @@ function renderDay() {
         "",
       )}</div><div class="toolbar"><label class="inline-field">Day starts<input id="day-start" type="time" value="${hhmm(d.startMinute)}"></label><div class="actions"><button class="primary" data-action="add">Add stop</button><button data-action="fit-stop">Can I fit this stop?</button>${nowMode.controls(d)}${phonePlan.controls(d)}</div></div>${calendar.daySection(d)}${transitTools.backupSection(d)}<div id="day-planning">${dayPlanningHTML(rows, d)}</div>${warnings.length ? `<ul class="warning-list">${warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}<section class="list-pane" aria-label="Day itinerary">${rows.map((row, i) => travelHTML(row, d) + visitHTML(row, d, i)).join("") || '<div class="empty"><h2>A day to make your own</h2><p>Add a place from the award maps, a saved spot or your own notes.</p><button data-action="guide-first-stop">Add the first stop</button></div>'}${
       t.unassignedStopIds.length
-        ? `<div class="section-divider" id="unassigned-list"><h2>Unassigned visits</h2><p>These visits were preserved when dates changed.</p>${t.unassignedStopIds
+        ? `<div class="section-divider" id="unassigned-list"><h2>Unassigned visits</h2><p>Choose a day for these visits when you are ready.</p>${t.unassignedStopIds
             .map((id) => {
               const st = state.stops.find((x) => x.id === id);
               return `<p>${esc(M.name(M.visitPlace(st)))} <button data-action="move" data-id="${id}">Move to day</button></p>`;
@@ -1181,6 +1194,7 @@ function renderDay() {
         : ""
     }<details><summary>Planning assumptions and warnings</summary><p>Unverified travel uses rough estimates. Walk: 4 km/h × 1.25 detour. Drive: 35 km/h × 1.35 + 10 minutes. Train: 45 km/h × 1.3 + 20 minutes. Estimates round up to whole minutes. Verify intercity travel and access.</p><button data-action="thresholds">Edit this trip’s warning thresholds</button><p>Unknown travel leaves the arrival time open. A later recorded start can resume the timeline. Check venue operation before travel.</p></details><p class="map-note">Map lines show the order of stops. Gaps remain where a stop has no location.</p></section>`;
   wireContext();
+  cityAreas.wire();
   $("day-start").onchange = async (e) => {
     try {
       const n = timeMinute(e.target.value);
@@ -1258,7 +1272,7 @@ function visitHTML(row, d, i) {
     p = M.visitPlace(st),
     current = allPlaces().find((x) => x.key === p.key),
     missing = !p.key.startsWith("manual:") && !current;
-  return `<article class="visit ${selected === st.id ? "selected" : ""}" data-stop="${st.id}"><div class="visit-head"><span class="visit-number">${i + 1}</span><div class="visit-title"><h3><button class="name-button" data-action="edit-stop" data-id="${st.id}" lang="ja">${esc(M.name(p))}</button></h3><div class="time">${row.arrival === null ? "Time unknown" : M.timeLabel(d.date, row.visitStart) + " – " + M.timeLabel(d.date, row.departure)}</div><small>${st.durationMinutes} min visit${st.planLocked ? " · Position locked for auto-plan" : ""}${st.fixedStartMinute !== undefined ? " · Booking " + hhmm(st.fixedStartMinute) : ""}${row.arrival !== null && row.visitStart > row.arrival ? " · Arrive " + M.timeLabel(d.date, row.arrival) : ""}</small>${visitHoursHTML(p, d.date, row, st.hoursCheck?.date === d.date ? "" : "Hours unverified")}${hoursCheckSummary(st.hoursCheck, d.date)}</div><button class="drag-handle" aria-label="Drag visit ${i + 1} to reorder" data-drag="${st.id}">⠿</button></div><p>${isOSM(p) ? "Address reference (may be partial): " : ""}${esc(p.address.ja || "Japanese address not supplied")}</p><div><span class="badge ${M.located(p) && p.location.confidence === "high" ? "" : "warn"}">${M.located(p) ? p.location.confidence + " confidence pin" : "Location unknown · list only"}</span><span class="badge">${esc(p.operatingStatus.value === "unknown" ? "Operating status unverified" : p.operatingStatus.value)}</span>${missing ? '<span class="badge warn">Not in current source</span>' : ""}</div>${p.operatingStatus.note ? `<p class="notice">${esc(p.operatingStatus.note)}</p>` : ""}${st.notes ? `<p>${esc(st.notes)}</p>` : ""}${foodNotice(p, current)}${entranceSummary(st)}${localPlanning.visitSection(st)}${japanDepth.visitSection(st,p)}${sourceAccessHTML(p, visitVersion(state, st))}<div class="actions"><button data-action="spending-expense" data-id="${esc(st.id)}">Add expense</button>${together.visitTools(st)}<button data-action="check-visit-hours" data-id="${st.id}">Check hours</button><button data-action="edit-entrance" data-id="${st.id}">${st.entrance ? "Review entrance" : "Confirm entrance"}</button><button data-action="japanese-address" data-id="${st.id}">Japanese address</button><button data-action="up" data-id="${st.id}" ${i === 0 ? "disabled" : ""}>Move up</button><button data-action="down" data-id="${st.id}" ${i === d.stopIds.length - 1 ? "disabled" : ""}>Move down</button><button data-action="move" data-id="${st.id}">Move to day</button><button data-action="save-visit" data-id="${st.id}">Save to Spots</button><button data-action="show-stop" data-id="${st.id}">Show pin</button><button data-action="remove-stop" data-id="${st.id}">Remove</button></div></article>`;
+  return `<article class="visit ${selected === st.id ? "selected" : ""}" data-stop="${st.id}"><div class="visit-head"><span class="visit-number">${i + 1}</span><div class="visit-title"><h3><button class="name-button" data-action="edit-stop" data-id="${st.id}" lang="ja">${esc(M.name(p))}</button></h3><div class="time">${row.arrival === null ? "Time unknown" : M.timeLabel(d.date, row.visitStart) + " – " + M.timeLabel(d.date, row.departure)}</div><small>${st.cityArea ? esc(st.cityArea) + " · " : ""}${st.durationMinutes} min visit${st.planLocked ? " · Position locked for auto-plan" : ""}${st.fixedStartMinute !== undefined ? " · Booking " + hhmm(st.fixedStartMinute) : ""}${row.arrival !== null && row.visitStart > row.arrival ? " · Arrive " + M.timeLabel(d.date, row.arrival) : ""}</small>${visitHoursHTML(p, d.date, row, st.hoursCheck?.date === d.date ? "" : "Hours unverified")}${hoursCheckSummary(st.hoursCheck, d.date)}</div><button class="drag-handle" aria-label="Drag visit ${i + 1} to reorder" data-drag="${st.id}">⠿</button></div><p>${isOSM(p) ? "Address reference (may be partial): " : ""}${esc(p.address.ja || "Japanese address not supplied")}</p><div><span class="badge ${M.located(p) && p.location.confidence === "high" ? "" : "warn"}">${M.located(p) ? p.location.confidence + " confidence pin" : "Location unknown · list only"}</span><span class="badge">${esc(p.operatingStatus.value === "unknown" ? "Operating status unverified" : p.operatingStatus.value)}</span>${missing ? '<span class="badge warn">Not in current source</span>' : ""}</div>${p.operatingStatus.note ? `<p class="notice">${esc(p.operatingStatus.note)}</p>` : ""}${st.notes ? `<p>${esc(st.notes)}</p>` : ""}${foodNotice(p, current)}${entranceSummary(st)}${localPlanning.visitSection(st)}${japanDepth.visitSection(st,p)}${sourceAccessHTML(p, visitVersion(state, st))}<div class="actions"><button data-action="spending-expense" data-id="${esc(st.id)}">Add expense</button>${together.visitTools(st)}<button data-action="check-visit-hours" data-id="${st.id}">Check hours</button><button data-action="edit-entrance" data-id="${st.id}">${st.entrance ? "Review entrance" : "Confirm entrance"}</button><button data-action="japanese-address" data-id="${st.id}">Japanese address</button><button data-action="up" data-id="${st.id}" ${i === 0 ? "disabled" : ""}>Move up</button><button data-action="down" data-id="${st.id}" ${i === d.stopIds.length - 1 ? "disabled" : ""}>Move down</button><button data-action="move" data-id="${st.id}">Move to day</button><button data-action="save-visit" data-id="${st.id}">Save to Spots</button><button data-action="show-stop" data-id="${st.id}">Show pin</button><button data-action="remove-stop" data-id="${st.id}">Remove</button></div></article>`;
 }
 function wireContext() {
   $("trip-select")?.addEventListener("change", (e) => {
@@ -2198,7 +2212,7 @@ function card(p, km = null, local = null, rank = null, query = "", cuisine = nul
     })
     .join(
       "",
-    )}</div>${p.operatingStatus.note ? `<p class="notice">${esc(p.operatingStatus.note)}</p>` : ""}${foodNotice(p)}${p.operatingStatus.value === "closed" && !recordedFoodStatus(p) ? '<p class="notice">Recorded closed — check the source notice before planning a visit.</p>' : ""}<p>${isOSM(p) ? "Address reference (may be partial): " : ""}${esc(p.address.ja || p.address.city || "Japanese address not supplied")}</p>${p.shopping ? `<span class="badge">${isOSM(p) ? "OpenStreetMap · ODbL source" : p.key.startsWith("shopping:alltheplaces:") ? "AllThePlaces source" : p.key.startsWith("shopping:paseos:") ? "PASEOS official directory" : "Overture source"}</span>` : ""}${sourceAccessHTML(p, local ? local.sourceRef?.datasetVersion : feed?.datasetVersion)}<span class="badge warn">${M.located(p) ? p.location.confidence + " confidence pin · check entrance" : manual && p.address.ja ? "No map pin yet" : "Location unknown"}</span><span class="badge">${esc(p.operatingStatus.value === "unknown" ? "Operating status unverified" : p.operatingStatus.value)}</span>${p.hoursText ? `<p>Hours reference: ${esc(p.hoursText)}</p>` : ""}<p class="muted">${p.hours ? "Structured hours available; checked against scheduled visits." : "Hours not checked."}</p>${p.reviewNotes.length ? `<details><summary>Location and source notes</summary><p>${esc(p.reviewNotes.join(" · "))}</p></details>` : ""}<label class="check"><input type="checkbox" data-export-key="${esc(p.key)}" ${selectedExport.has(p.key) ? "checked" : ""}>Select for Google Maps</label><p class="muted">${p.shopping ? esc(shoppingCategories[categoryFor(p.shopping.brandId)] + " · " + (Object.hasOwn(brands, p.shopping.brandId) ? brands[p.shopping.brandId] : p.shopping.brandId) + " · " + (Object.hasOwn(formats, p.shopping.formatId) ? formats[p.shopping.formatId] : p.shopping.formatId)) : manual ? "Personal place" : p.key.startsWith("saunachelin:") ? "Sauna layer" : "Food layer"}</p>${shoppingAliases.has(p.key) ? '<p class="muted">Saved and visited flags apply to this confirmed branch group; your separate visits stay unchanged.</p>' : ""}<div class="actions"><button class="primary" data-action="add-place" data-id="${esc(p.key)}">Add to day</button><button data-action="fit-place" data-id="${esc(p.key)}">Can I fit this stop?</button><button data-action="save-place" data-id="${esc(p.key)}" aria-pressed="${!!f?.favourite}">${f?.favourite ? "★ Saved" : "☆ Save to Spots"}</button><button data-action="visited" data-id="${esc(p.key)}" aria-pressed="${!!f?.visited}">${f?.visited ? "✓ Visited" : "Visited"}</button>${M.located(p) ? `<button data-action="show-place" data-id="${esc(p.key)}">Show pin</button>` : ""}<button data-action="directions-to-place" data-id="${esc(p.key)}">Directions</button>${saved ? `<button data-action="edit-place" data-id="${saved.id}">Edit saved place</button><button data-action="apply-saved" data-id="${saved.id}">Apply to visits</button><button data-action="edit-place-setting" data-id="${saved.id}">${saved.setting ? esc(saved.setting === "indoor" ? "Indoor" : "Outdoor") + " · Edit" : "Indoor or outdoor"}</button>` : ""}</div>${japanDepth.placeSection(p, { compact: !local })}<details><summary>Source and navigation links</summary><div class="actions">${p.links.map((l) => (M.safeURL(l.url) ? `<a class="button" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>` : "")).join("")}<a class="button" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(M.name(p) + " " + (p.address.ja || p.address.city || ""))}" target="_blank" rel="noopener">Google Maps search</a></div>${p.links.some(link => link.kind === "standalone") ? "<p>Standalone links open the source map; they do not select this place automatically.</p>" : ""}</details></article>`;
+    )}</div>${p.operatingStatus.note ? `<p class="notice">${esc(p.operatingStatus.note)}</p>` : ""}${foodNotice(p)}${p.operatingStatus.value === "closed" && !recordedFoodStatus(p) ? '<p class="notice">Recorded closed — check the source notice before planning a visit.</p>' : ""}<p>${isOSM(p) ? "Address reference (may be partial): " : ""}${esc(p.address.ja || p.address.city || "Japanese address not supplied")}</p>${p.shopping ? `<span class="badge">${isOSM(p) ? "OpenStreetMap · ODbL source" : p.key.startsWith("shopping:alltheplaces:") ? "AllThePlaces source" : p.key.startsWith("shopping:paseos:") ? "PASEOS official directory" : "Overture source"}</span>` : ""}${sourceAccessHTML(p, local ? local.sourceRef?.datasetVersion : feed?.datasetVersion)}<span class="badge warn">${M.located(p) ? p.location.confidence + " confidence pin · check entrance" : manual && p.address.ja ? "No map pin yet" : "Location unknown"}</span><span class="badge">${esc(p.operatingStatus.value === "unknown" ? "Operating status unverified" : p.operatingStatus.value)}</span>${p.hoursText ? `<p>Hours reference: ${esc(p.hoursText)}</p>` : ""}<p class="muted">${p.hours ? "Structured hours available; checked against scheduled visits." : "Hours not checked."}</p>${p.reviewNotes.length ? `<details><summary>Location and source notes</summary><p>${esc(p.reviewNotes.join(" · "))}</p></details>` : ""}<label class="check"><input type="checkbox" data-export-key="${esc(p.key)}" ${selectedExport.has(p.key) ? "checked" : ""}>Select for Google Maps</label><p class="muted">${p.shopping ? esc(shoppingCategories[categoryFor(p.shopping.brandId)] + " · " + (Object.hasOwn(brands, p.shopping.brandId) ? brands[p.shopping.brandId] : p.shopping.brandId) + " · " + (Object.hasOwn(formats, p.shopping.formatId) ? formats[p.shopping.formatId] : p.shopping.formatId)) : manual ? "Personal place" : p.key.startsWith("saunachelin:") ? "Sauna layer" : "Food layer"}</p>${shoppingAliases.has(p.key) ? '<p class="muted">Saved and visited flags apply to this confirmed branch group; your separate visits stay unchanged.</p>' : ""}<div class="actions"><button class="primary" data-action="add-place" data-id="${esc(p.key)}">Add to day</button>${trip()?.cityAreas?.length ? `<button type="button" data-action="map-add-to-area" data-id="${esc(p.key)}">Add to area</button>` : ""}<button data-action="fit-place" data-id="${esc(p.key)}">Can I fit this stop?</button><button data-action="save-place" data-id="${esc(p.key)}" aria-pressed="${!!f?.favourite}">${f?.favourite ? "★ Saved" : "☆ Save to Spots"}</button><button data-action="visited" data-id="${esc(p.key)}" aria-pressed="${!!f?.visited}">${f?.visited ? "✓ Visited" : "Visited"}</button>${M.located(p) ? `<button data-action="show-place" data-id="${esc(p.key)}">Show pin</button>` : ""}<button data-action="directions-to-place" data-id="${esc(p.key)}">Directions</button>${saved ? `<button data-action="edit-place" data-id="${saved.id}">Edit saved place</button><button data-action="apply-saved" data-id="${saved.id}">Apply to visits</button><button data-action="edit-place-setting" data-id="${saved.id}">${saved.setting ? esc(saved.setting === "indoor" ? "Indoor" : "Outdoor") + " · Edit" : "Indoor or outdoor"}</button>` : ""}</div>${japanDepth.placeSection(p, { compact: !local })}<details><summary>Source and navigation links</summary><div class="actions">${p.links.map((l) => (M.safeURL(l.url) ? `<a class="button" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>` : "")).join("")}<a class="button" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(M.name(p) + " " + (p.address.ja || p.address.city || ""))}" target="_blank" rel="noopener">Google Maps search</a></div>${p.links.some(link => link.kind === "standalone") ? "<p>Standalone links open the source map; they do not select this place automatically.</p>" : ""}</details></article>`;
 }
 function findPlace(key) {
   const local = state.places.find((x) => x.snapshot.key === key);
@@ -2730,7 +2744,7 @@ function renderPlaceInspector() {
     ${japanDepth.placeSection(p, { compact: true })}
     </div>
     <div class="inspector-actions">
-      <button type="button" class="primary" data-action="add-place" data-id="${esc(p.key)}">Add to day</button>
+      <button type="button" class="primary" data-action="add-place" data-id="${esc(p.key)}">Add to day</button>${trip()?.cityAreas?.length ? `<button type="button" data-action="map-add-to-area" data-id="${esc(p.key)}">Add to area</button>` : ""}
       <button type="button" data-action="fit-place" data-id="${esc(p.key)}">Can I fit this stop?</button>
       <button type="button" data-action="save-place" data-id="${esc(p.key)}" aria-pressed="${saved}">${saved ? "★ Saved" : "☆ Save"}</button>
       <button type="button" data-action="directions-to-place" data-id="${esc(p.key)}">Directions</button>
@@ -3078,7 +3092,7 @@ function googleSettings(open) {
 function renderSettings() {
   const googleSettingsOpen = $("google-map-settings")?.open;
   $("content").innerHTML =
-    `<section class="narrow"><h1>Settings</h1><section class="app-version-panel" aria-label="Planner version">
+    `<section class="narrow"><h1>Settings</h1><section aria-label="Owner account"><h2>Owner account</h2><p>Link a trip to edit its itinerary on your phone and PC.</p>${ownerTrips.signInButton()}${ownerTrips.statusLine()}</section><section class="app-version-panel" aria-label="Planner version">
       <p><strong>Planner ${esc(appVersion)}</strong></p><div class="actions">
       <button type="button" data-action="check-app-update" id="check-app-update">Check for update</button>
       <button type="button" data-action="update-open-notes" id="update-open-notes">Update and open Notes</button></div>
@@ -3406,6 +3420,9 @@ document.addEventListener("click", async (e) => {
     if (await japanDepth.handle(action, id)) return;
     if (await localPlanning.handle(action, id)) return;
     switch (action) {
+      case "owner-account":
+        ownerTrips.open();
+        break;
       case "new-trip":
         editTrip();
         break;
@@ -3439,6 +3456,12 @@ document.addEventListener("click", async (e) => {
         activeDay = id;
         selected = null;
         render();
+        break;
+      case "add-city-area":
+        cityAreas.addArea();
+        break;
+      case "add-area-location":
+        cityAreas.addLocation();
         break;
       case "add":
         addDialog();
@@ -3629,6 +3652,9 @@ document.addEventListener("click", async (e) => {
         break;
       case "gps":
         gps();
+        break;
+      case "map-add-to-area":
+        cityAreas.fromMap(findPlace(id));
         break;
       case "add-place":
         await addPlace(findPlace(id));
@@ -4038,6 +4064,7 @@ try {
   } catch {}
   theme();
   ready = true;
+  ownerTrips.start();
   render();
   void serviceWorker();
   void offlineRegions.load();

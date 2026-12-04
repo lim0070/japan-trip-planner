@@ -2,6 +2,7 @@ import { canonical, validateState } from "./contracts.js";
 import { clone, id, name, now, reconcile, visitPlace } from "./model.js";
 
 const tripFields = [
+  ["City areas", ["cityAreas"]],
   ["Trip name", ["name"]], ["Trip notes", ["notes"]], ["Planning thresholds", ["thresholds"]],
   ["Trip notes and budget", ["localPlan"]], ["Checked rail pass", ["checkedPass"]],
   ["Prefecture progress", ["prefectureVisits"]],
@@ -13,6 +14,7 @@ const dayFields = [
   ["Finished visits", ["finishedStopIds"]],
 ];
 const visitFields = [
+  ["City area", ["cityArea"]],
   ["Visit notes", ["notes"]], ["Duration", ["durationMinutes"]],
   ["Booking and plan lock", ["fixedStartMinute", "planLocked"]],
   ["Place snapshot", ["placeId", "placeSnapshot", "sourceDatasetVersion"]],

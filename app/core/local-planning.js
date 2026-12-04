@@ -13,7 +13,7 @@ export function duplicateDayVisits(state, sourceId, destinationId) {
     throw Error("Choose an empty destination day.");
   const stops = new Map(state.stops.map(stop => [stop.id, stop]));
   for (const id of source.stopIds) {
-    const { placeId, placeSnapshot, placeOverrides, durationMinutes, sourceDatasetVersion } = stops.get(id);
+    const { placeId, placeSnapshot, placeOverrides, durationMinutes, sourceDatasetVersion, cityArea } = stops.get(id);
     // Copy the place and duration. Keep date-specific visit records with the original.
     const copy = {
       schemaVersion: 1, id: M.id(), tripId: destination.tripId, placeId,
@@ -21,6 +21,7 @@ export function duplicateDayVisits(state, sourceId, destinationId) {
       notes: "", durationMinutes,
     };
     if (sourceDatasetVersion !== undefined) copy.sourceDatasetVersion = sourceDatasetVersion;
+    if (cityArea) copy.cityArea = cityArea;
     state.stops.push(copy);
     destination.stopIds.push(copy.id);
   }

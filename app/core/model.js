@@ -198,10 +198,13 @@ export function addStop(s, day, p, version) {
   return addSavedStop(s, day, ensurePlace(s, p, version));
 }
 export function addSavedStop(s, day, local) {
+  return addVisitToList(s, day.tripId, day.stopIds, local);
+}
+function addVisitToList(s, tripId, ids, local) {
   const stop = {
     schemaVersion: 1,
     id: id(),
-    tripId: day.tripId,
+    tripId,
     placeId: local.id,
     placeSnapshot: effective(local),
     sourceDatasetVersion: local.sourceRef?.datasetVersion || null,
@@ -210,8 +213,46 @@ export function addSavedStop(s, day, local) {
     durationMinutes: 60,
   };
   s.stops.push(stop);
-  day.stopIds.push(stop.id);
+  ids.push(stop.id);
   reconcile(s);
+  return stop;
+}
+export const areaKey = value => value.trim().normalize("NFKC").toLowerCase();
+export function tripAreas(state, trip) {
+  const names = new Map();
+  // A partial trip update may keep a visit's area while choosing another city list.
+  for (const label of [...(trip.cityAreas || []), ...state.stops
+    .filter(stop => stop.tripId === trip.id && stop.cityArea).map(stop => stop.cityArea)]) {
+    if (!names.has(areaKey(label))) names.set(areaKey(label), label);
+  }
+  return [...names.values()];
+}
+export function addCityArea(state, trip, value) {
+  const label = value.trim();
+  if (!label || label.length > 100) throw Error("Enter a city or area name of up to 100 characters.");
+  const areas = tripAreas(state, trip);
+  if (areas.some(area => areaKey(area) === areaKey(label))) throw Error("This city area is already in the trip.");
+  if (areas.length >= 366) throw Error("This trip already has 366 city areas.");
+  trip.cityAreas = [...areas, label];
+  trip.updatedAt = now();
+}
+export function addAreaLocation(state, trip, area, local, dayId = null, existingId = null) {
+  const city = tripAreas(state, trip).find(value => areaKey(value) === areaKey(area));
+  if (!city) throw Error("Choose a city area in this trip.");
+  const day = dayId ? state.days.find(value => value.id === dayId && value.tripId === trip.id) : null;
+  if (dayId && !day) throw Error("Choose a day in this trip.");
+  let stop;
+  if (existingId) {
+    stop = state.stops.find(value => value.id === existingId && value.tripId === trip.id);
+    if (!stop) throw Error("This visit is no longer in the trip.");
+    if (day && !day.stopIds.includes(stop.id)) moveStop(state, stop.id, day.id, day.stopIds.length);
+  } else {
+    if (state.stops.some(value => value.tripId === trip.id && value.cityArea && areaKey(value.cityArea) === areaKey(city)
+        && value.placeSnapshot.key === local.snapshot.key)) throw Error("This place is already in the area.");
+    stop = addVisitToList(state, trip.id, day ? day.stopIds : trip.unassignedStopIds, local);
+  }
+  stop.cityArea = city;
+  trip.updatedAt = now();
   return stop;
 }
 function keepDepartureCheckpoints(day, previousOrder) {

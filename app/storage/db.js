@@ -94,6 +94,10 @@ export async function load() {
   revision = row.revision;
   return validateState(row.value);
 }
+export async function currentRevisionMatches() {
+  const row = await read("state", "current");
+  return (row?.revision ?? 0) === revision;
+}
 const updateBaseKey = tripId => "trip-update-base:" + tripId;
 export const readTripUpdateBase = tripId => read("state", updateBaseKey(tripId));
 const reelsKey = "private-reel-list";
@@ -201,7 +205,7 @@ export function changeNote(base, next) {
   });
 }
 
-export function save(value, tripUpdateBases = [], notesToMerge = [], spendingToMerge = [], reelsToMerge = null) {
+export function save(value, tripUpdateBases = [], notesToMerge = [], spendingToMerge = [], reelsToMerge = null, protectVisitPhotos = false) {
   validateState(value);
   validateNotes(notesToMerge);
   return new Promise((resolve, reject) => {
@@ -258,6 +262,11 @@ export function save(value, tripUpdateBases = [], notesToMerge = [], spendingToM
         photos.onsuccess = () => {
           if (!photos.result) return;
           const retained = photos.result.filter(photo => owners.has(ownerKey(photo.tripId, photo.stopId)));
+          if (protectVisitPhotos && retained.length !== photos.result.length) {
+            message = "The account update removes a visit with photos on this device. Save its photos and remove them from Photo journal, or keep the visit in your account.";
+            tx.abort();
+            return;
+          }
           if (retained.length) store.put(retained, photoJournalKey);
           else store.delete(photoJournalKey);
         };

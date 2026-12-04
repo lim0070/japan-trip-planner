@@ -230,6 +230,7 @@ export const validThresholds = shape({
   longTrainKm: (x) => num(x, 0.01, 10000),
 });
 const planningNote = (x) => str(x, 500);
+const cityAreaName = x => nonempty(x) && x.length <= 100 && x === x.trim();
 const yen = nullable((x) => integer(x, 0, 999999999));
 const localPlan = optionalFields(shape({
   budgetYen: yen,
@@ -259,6 +260,7 @@ const trip = optionalFields(shape({
   updatedAt: stamp,
 }), {
   localPlan,
+  cityAreas: x => array(cityAreaName, 366)(x) && new Set(x.map(name => name.normalize("NFKC").toLowerCase())).size === x.length,
   checkedPass: shape({ label: (x) => nonempty(x) && x.length <= 80, yen, checkedAt: date, sourceUrl: nullable(url) }),
   prefectureVisits: (x) => array(v => integer(v, 1, 47), 47)(x) && new Set(x).size === x.length,
 });
@@ -356,6 +358,7 @@ const stopBase = shape({
   durationMinutes: minutes,
 });
 const stop = optionalFields(stopBase, {
+  cityArea: cityAreaName,
   sourceDatasetVersion: nullable(nonempty),
   planLocked: bool,
   fixedStartMinute: clockMinute,
