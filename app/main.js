@@ -1,3 +1,4 @@
+import { createTimetablePanel } from "./timetable-panel.js";
 import { airportTimetableCheck, optimizedTransit } from "./core/planner-timetable.js";
 import { createTramTools } from "./hakodate-tram-tools.js";
 import { applyTripUpdate, dayAfterTripUpdate, legacyCopyLink, previewTripUpdate, projectCopyUpdate, tripUpdateBase } from "./core/trip-update.js";
@@ -144,7 +145,7 @@ let inspectorShown = false;
 let pinnedSavedPlace = null;
 const collapsedPanels = new Set();
 const compactMap = matchMedia("(max-width:760px)");
-const tabTitles = { trips: "Trips", day: "Itinerary", discover: "Maps & shopping", spots: "Saved spots", notes: "Notes", spending: "Spending", settings: "Settings" };
+const tabTitles = { trips: "Trips", day: "Itinerary", timetable: "Timetable", discover: "Maps & shopping", spots: "Saved spots", notes: "Notes", spending: "Spending", settings: "Settings" };
 let discoverBounds = [];
 let fitDiscoverSearch = false;
 let mapQuery = "", mapSearchTypos = false, mapSearchLocation = null;
@@ -490,6 +491,13 @@ const stationTools = createStationTools({ esc, modal, toast, render, addPlace })
 const transitTools = createTransitTools({
   getState: () => state, getDay: day, commit, modal, close, setupForm, footer, esc, val, stationTools,
 });
+const timetablePanel = createTimetablePanel({
+  getState: () => state, getTrip: trip, getDay: day, getPlaces: allPlaces, sourceVersion,
+  context: () => context(), wireContext, getRouter: () => tramTools.router(),
+  commit, render, modal, close, esc, toast, hhmm, timeMinute, openDay,
+  jorudanForPlaces, plannedTiming,
+  focusDay(id, stopId = null) { activeDay = id; selected = stopId; render(); },
+});
 const tramTools = createTramTools({ esc, modal, footer, setupForm, render, toast });
 const ownerTrips = createOwnerTrips({
   getState:()=>state,selectedTrip:trip,modal,esc,commit,checkRevision:DB.currentRevisionMatches,
@@ -572,10 +580,11 @@ function render() {
   document.body.dataset.view = screen;
   syncPanel();
   $("map-stage").querySelector(".discover-fit").textContent =
-    screen === "day" && day()?.stopIds.length ? "Fit day" : discoverPane === "directions" ? "Fit map" : "Fit results";
+    ["day", "timetable"].includes(screen) && day()?.stopIds.length ? "Fit day" : discoverPane === "directions" ? "Fit map" : "Fit results";
   for (const a of document.querySelectorAll("[data-tab]"))
     a.setAttribute("aria-current", a.dataset.tab === screen ? "page" : "false");
-  ({ trips: renderTrips, day: renderDay, discover: renderDiscover, spots: renderSpots,
+  document.querySelector('[data-tab][aria-current="page"]')?.scrollIntoView({block: "nearest", inline: "nearest"});
+  ({ trips: renderTrips, day: renderDay, timetable: () => timetablePanel.render($("content")), discover: renderDiscover, spots: renderSpots,
     notes: () => notesPanel.render($("content")), spending:()=>spendingPanel.render($("content")), settings: renderSettings })[screen]();
   const matches = screen === "spots" && reelsPanel.active() ? reelsPanel.places() : screen === "discover" ? discoverMatches : matchDiscovery().rows;
   initMap(matches.map(({ p, cuisine }) => ({ p, id: p.key, cuisine })));
@@ -628,7 +637,7 @@ function editTrip(existing) {
           });
           if (ok) {
             close();
-            navigate("day");
+            navigate(screen === "timetable" ? "timetable" : "day");
           }
         } else {
           const shift = f.has("shift"),
@@ -1272,7 +1281,7 @@ function visitHTML(row, d, i) {
     p = M.visitPlace(st),
     current = allPlaces().find((x) => x.key === p.key),
     missing = !p.key.startsWith("manual:") && !current;
-  return `<article class="visit ${selected === st.id ? "selected" : ""}" data-stop="${st.id}"><div class="visit-head"><span class="visit-number">${i + 1}</span><div class="visit-title"><h3><button class="name-button" data-action="edit-stop" data-id="${st.id}" lang="ja">${esc(M.name(p))}</button></h3><div class="time">${row.arrival === null ? "Time unknown" : M.timeLabel(d.date, row.visitStart) + " – " + M.timeLabel(d.date, row.departure)}</div><small>${st.cityArea ? esc(st.cityArea) + " · " : ""}${st.durationMinutes} min visit${st.planLocked ? " · Position locked for auto-plan" : ""}${st.fixedStartMinute !== undefined ? " · Booking " + hhmm(st.fixedStartMinute) : ""}${row.arrival !== null && row.visitStart > row.arrival ? " · Arrive " + M.timeLabel(d.date, row.arrival) : ""}</small>${visitHoursHTML(p, d.date, row, st.hoursCheck?.date === d.date ? "" : "Hours unverified")}${hoursCheckSummary(st.hoursCheck, d.date)}</div><button class="drag-handle" aria-label="Drag visit ${i + 1} to reorder" data-drag="${st.id}">⠿</button></div><p>${isOSM(p) ? "Address reference (may be partial): " : ""}${esc(p.address.ja || "Japanese address not supplied")}</p><div><span class="badge ${M.located(p) && p.location.confidence === "high" ? "" : "warn"}">${M.located(p) ? p.location.confidence + " confidence pin" : "Location unknown · list only"}</span><span class="badge">${esc(p.operatingStatus.value === "unknown" ? "Operating status unverified" : p.operatingStatus.value)}</span>${missing ? '<span class="badge warn">Not in current source</span>' : ""}</div>${p.operatingStatus.note ? `<p class="notice">${esc(p.operatingStatus.note)}</p>` : ""}${st.notes ? `<p>${esc(st.notes)}</p>` : ""}${foodNotice(p, current)}${entranceSummary(st)}${localPlanning.visitSection(st)}${japanDepth.visitSection(st,p)}${sourceAccessHTML(p, visitVersion(state, st))}<div class="actions"><button data-action="spending-expense" data-id="${esc(st.id)}">Add expense</button>${together.visitTools(st)}<button data-action="check-visit-hours" data-id="${st.id}">Check hours</button><button data-action="edit-entrance" data-id="${st.id}">${st.entrance ? "Review entrance" : "Confirm entrance"}</button><button data-action="japanese-address" data-id="${st.id}">Japanese address</button><button data-action="up" data-id="${st.id}" ${i === 0 ? "disabled" : ""}>Move up</button><button data-action="down" data-id="${st.id}" ${i === d.stopIds.length - 1 ? "disabled" : ""}>Move down</button><button data-action="move" data-id="${st.id}">Move to day</button><button data-action="save-visit" data-id="${st.id}">Save to Spots</button><button data-action="show-stop" data-id="${st.id}">Show pin</button><button data-action="remove-stop" data-id="${st.id}">Remove</button></div></article>`;
+  return `<article class="visit ${selected === st.id ? "selected" : ""}" data-stop="${st.id}"><div class="visit-head"><span class="visit-number">${i + 1}</span><div class="visit-title"><h3><button class="name-button" data-action="edit-stop" data-id="${st.id}" lang="ja">${esc(M.name(p))}</button></h3><div class="time">${row.visitStart === null ? "Time unknown" : M.timeLabel(d.date, row.visitStart) + " – " + M.timeLabel(d.date, row.departure) + (row.arrival === null ? " · Travel unverified" : "")}</div><small>${st.cityArea ? esc(st.cityArea) + " · " : ""}${st.durationMinutes} min visit${st.planLocked ? " · Position locked for auto-plan" : ""}${st.fixedStartMinute !== undefined ? " · Booking " + hhmm(st.fixedStartMinute) : ""}${row.arrival !== null && row.visitStart > row.arrival ? " · Arrive " + M.timeLabel(d.date, row.arrival) : ""}</small>${visitHoursHTML(p, d.date, row, st.hoursCheck?.date === d.date ? "" : "Hours unverified")}${hoursCheckSummary(st.hoursCheck, d.date)}</div><button class="drag-handle" aria-label="Drag visit ${i + 1} to reorder" data-drag="${st.id}">⠿</button></div><p>${isOSM(p) ? "Address reference (may be partial): " : ""}${esc(p.address.ja || "Japanese address not supplied")}</p><div><span class="badge ${M.located(p) && p.location.confidence === "high" ? "" : "warn"}">${M.located(p) ? p.location.confidence + " confidence pin" : "Location unknown · list only"}</span><span class="badge">${esc(p.operatingStatus.value === "unknown" ? "Operating status unverified" : p.operatingStatus.value)}</span>${missing ? '<span class="badge warn">Not in current source</span>' : ""}</div>${p.operatingStatus.note ? `<p class="notice">${esc(p.operatingStatus.note)}</p>` : ""}${st.notes ? `<p>${esc(st.notes)}</p>` : ""}${foodNotice(p, current)}${entranceSummary(st)}${localPlanning.visitSection(st)}${japanDepth.visitSection(st,p)}${sourceAccessHTML(p, visitVersion(state, st))}<div class="actions"><button data-action="spending-expense" data-id="${esc(st.id)}">Add expense</button>${together.visitTools(st)}<button data-action="check-visit-hours" data-id="${st.id}">Check hours</button><button data-action="edit-entrance" data-id="${st.id}">${st.entrance ? "Review entrance" : "Confirm entrance"}</button><button data-action="japanese-address" data-id="${st.id}">Japanese address</button><button data-action="up" data-id="${st.id}" ${i === 0 ? "disabled" : ""}>Move up</button><button data-action="down" data-id="${st.id}" ${i === d.stopIds.length - 1 ? "disabled" : ""}>Move down</button><button data-action="move" data-id="${st.id}">Move to day</button><button data-action="save-visit" data-id="${st.id}">Save to Spots</button><button data-action="show-stop" data-id="${st.id}">Show pin</button><button data-action="remove-stop" data-id="${st.id}">Remove</button></div></article>`;
 }
 function wireContext() {
   $("trip-select")?.addEventListener("change", (e) => {
@@ -2777,7 +2786,7 @@ function openInspectorDetails(id) {
   });
 }
 
-function fitDiscovery(bounds = screen === "day" && map?.dayBounds.length ? map.dayBounds : discoverBounds) {
+function fitDiscovery(bounds = ["day", "timetable"].includes(screen) && map?.dayBounds.length ? map.dayBounds : discoverBounds) {
   if (!map) return;
   const panel = $("content");
   const mobile = compactMap.matches;

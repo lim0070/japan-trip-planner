@@ -1,0 +1,162 @@
+/* The time ruler and stop blocks share a fixed scale. Only the hours scroll. */
+#content[data-view="timetable"] {
+  width:min(752px,62vw);
+  padding:0;
+  scrollbar-gutter:auto;
+}
+.tt-panel {
+  display:flex;
+  flex-direction:column;
+  height:min(850px,calc(100dvh - var(--map-panel-top) - var(--map-bottom) - 16px));
+  min-height:315px;
+  font-size:14px;
+}
+.tt-panel h1 {margin:0; font:600 28px/1.18 Georgia,serif; letter-spacing:-.6px}
+.tt-heading,.tt-actions,.tt-switch,.tt-foot,.tt-links,.yt-row {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.tt-heading,.yt-row,.tt-foot {justify-content:space-between}
+.tt-heading {padding:16px 18px 12px; gap:14px}
+.tt-heading label.inline-field {display:block; margin:0; font-size:0; width:min(57%,315px); min-width:0}
+.tt-heading select {font-size:14px; margin:0; font-weight:550; min-height:38px; padding:7px; text-overflow:ellipsis}
+.tt-actions {justify-content:flex-end; flex-wrap:wrap; margin:12px 0 0}
+.tt-tools {justify-content:start; margin:0; padding:0 18px 12px}
+.tt-panel button:not(.tt-slot,.tt-block,.tt-connection) {min-height:40px; font-weight:550; padding:7px 12px}
+#tt-transit {margin-left:auto; color:var(--water); background:var(--soft); border-color:transparent}
+#tt-transit:hover {border-color:var(--water)}
+.tt-switch {padding:8px 18px; border-top:1px solid var(--line); background:var(--paper)}
+.tt-switch select {background:transparent; font-weight:600; min-height:38px; padding:4px; width:auto; max-width:70%; min-width:0; border:0; text-overflow:ellipsis}
+.tt-panel .tt-switch button[aria-label] {font-size:22px; line-height:1; width:40px}
+#tt-mode {margin-left:auto}
+.tt-grid,.tt-scroll {flex:1; min-height:0}
+.tt-grid {display:flex; flex-direction:column; --ruler:62px}
+.tt-head,.tt-scroll {display:grid; grid-template-columns:var(--ruler) repeat(var(--count), minmax(0,1fr))}
+.tt-head {border-block:1px solid var(--line); padding-right:var(--scrollbar,0px)}
+.tt-head span {margin:auto; font-weight:600; color:var(--muted); font-size:12px; letter-spacing:.1em}
+.tt-head button {display:flex; flex-direction:column; gap:1px; border:0; border-radius:0; border-left:1px solid var(--line)}
+.tt-head small {color:var(--muted); font-weight:400}
+.tt-head button[aria-pressed=true] {color:var(--water); background:var(--soft); box-shadow:inset 0 -3px var(--water)}
+.tt-scroll {overflow:auto; overscroll-behavior:contain; position:relative; background:var(--panel)}
+.tt-axis,.tt-col {position:relative; height:calc(var(--hour) * 24); min-width:0}
+.tt-axis {background:var(--paper); font-variant-numeric:tabular-nums}
+.tt-axis span {display:block; height:var(--hour); padding:5px 9px 0 0; text-align:right; font-size:12px; color:var(--muted)}
+.tt-col {border-left:1px solid var(--line)}
+.tt-current {background:color-mix(in srgb,var(--soft) 21%,transparent)}
+.tt-col[data-drop]::after {
+  content:attr(data-drop); position:absolute; inset:var(--drop) 0 auto; z-index:5;
+  padding:5px; pointer-events:none; background:var(--water); color:var(--paper); font-weight:650;
+}
+.tt-col .tt-slot {
+  display:block; margin:0; padding:0; border:0; border-radius:0;
+  border-bottom:1px dashed color-mix(in srgb,var(--line) 75%,transparent);
+  width:100%; height:calc(var(--hour)/2); min-height:0; background:transparent;
+}
+.tt-col .tt-slot:nth-child(even) {border-bottom:1px solid var(--line)}
+.tt-slot:hover {background:var(--soft); color:var(--water)}
+.tt-slot:hover::before {content:"＋"; font-size:18px}
+.tt-hint {
+  position:absolute; inset-inline:7px; text-align:center; padding:11px 2px;
+  border:1px dashed var(--water); border-radius:8px; color:var(--water);
+  font-weight:600; background:var(--panel); pointer-events:none;
+}
+.tt-block {
+  --tone:var(--water);
+  display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start;
+  gap:3px; min-height:0; overflow:hidden; text-align:left; padding:7px 9px; position:absolute;
+  inset-inline:calc(5px + var(--offset)) 5px; width:calc(100% - 10px - var(--offset));
+  border:1px solid color-mix(in srgb,var(--tone) 45%,var(--panel)); border-left:4px solid var(--tone);
+  background:color-mix(in srgb,var(--tone) 13%,var(--panel));
+  border-radius:7px; line-height:1.25; font-size:14px; color:var(--ink);
+  box-shadow:0 1px 2px #1018100d; cursor:grab;
+}
+.tt-block[draggable=false] {cursor:pointer}
+.tt-block[data-accent=plum] {--tone:light-dark(#815772,#e3accf)}
+.tt-block[data-accent=gold] {--tone:var(--amber)}
+.tt-block[data-accent=moss] {--tone:light-dark(#446d40,#a1d597)}
+.tt-block[data-accent=danger] {--tone:var(--danger)}
+.tt-block:is(:hover,:focus-visible) {outline:2px solid var(--tone); outline-offset:0; z-index:2}
+.tt-block span,.tt-block small {font-size:12px; font-weight:600; color:var(--tone); font-variant-numeric:tabular-nums}
+.tt-block b,.tt-block span {text-overflow:ellipsis; overflow:hidden; white-space:nowrap; flex-shrink:0}
+.tt-block small {margin-top:auto; font-weight:500}
+.tt-block.tt-short {padding:2px 6px; flex-direction:row; align-items:center; gap:6px; font-size:12px}
+.tt-block.tt-short b {flex-shrink:1}
+.tt-open {padding:6px 14px; white-space:nowrap; overflow:auto; color:var(--amber); max-height:64px}
+.tt-foot {border-top:1px solid var(--line); color:var(--muted); font-size:12px; padding:10px 16px}
+.tt-foot a {white-space:nowrap; font-weight:600}
+.tt-fields {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+.tt-fields label {min-width:0; margin:4px 0}
+.tt-date-line,.tt-warning {color:var(--amber); font-weight:550}
+.tt-error {color:var(--danger); font-weight:600}
+.tt-error:empty {display:none}
+#tt-matches {max-height:175px; overflow:auto; font-size:13px; color:var(--muted)}
+#tt-matches button {width:100%; display:block; text-align:left; padding:6px 10px; border-radius:0; border:0; border-bottom:1px solid var(--line)}
+#tt-matches small {display:block; color:var(--muted)}
+.tt-report,.yt-evidence {font-size:14px; line-height:1.5; overflow-wrap:anywhere}
+.tt-report ul {padding:0}
+.tt-leg {list-style:none; margin:8px 0; padding:9px 12px; background:var(--panel); border-left:3px solid var(--water)}
+.tt-leg strong {color:var(--water); margin-right:6px}
+.tt-leg[data-status=missed] {border-color:var(--danger)}
+.tt-leg[data-status=missed] strong {color:var(--danger)}
+.tt-leg[data-status=check] {border-color:var(--amber)}
+.tt-leg[data-status=check] strong {color:var(--amber)}
+.tt-links {flex-wrap:wrap; margin-top:5px; gap:14px}
+.tt-choices {display:flex; gap:5px}
+.tt-choices button {flex:1}
+.tt-choices [aria-pressed=true] {background:var(--soft); color:var(--water); border-color:var(--water); font-weight:600}
+#yt-input fieldset {border:none; padding:0; margin:0; min-width:0}
+#yt-input p,#yt-input small,#yt-review p {font-size:14px; line-height:1.45}
+#yt-caption-box {margin:12px 0; border-block:1px solid var(--line); padding:12px 0}
+#yt-caption-box summary {cursor:pointer; color:var(--water); font-weight:600}
+#yt-review article {padding:8px 14px 14px; margin:10px 0; border:1px solid var(--line); background:var(--panel); border-radius:12px}
+#yt-review .tt-fields {font-size:14px}
+#yt-review .tt-actions {position:sticky; bottom:-24px; background:var(--paper); border-top:1px solid var(--line); padding:10px 0}
+.yt-row {font-weight:600}
+.yt-evidence {background:var(--soft); border-radius:8px; padding:8px 10px}
+.yt-evidence b {font-size:12px; color:var(--water); margin-right:5px}
+.yt-timing {grid-template-columns:minmax(0,1.6fr) minmax(0,1.1fr) minmax(0,1fr)}
+#yt-result {scroll-margin-top:16px}
+@media (max-width:999px) {
+  #tt-mode {display:none}
+  .bottom-nav {justify-content:flex-start; overflow-x:auto; gap:2px; scroll-padding-inline:4px}
+  .bottom-nav a {min-width:fit-content; flex:1 0 auto; padding-inline:9px; white-space:nowrap; font-size:12px}
+  .tt-head {display:none}
+}
+@media (max-width:760px) {
+  #content[data-view="timetable"] {width:auto; max-height:61dvh}
+  .tt-panel {height:61dvh; font-size:13px}
+  .tt-heading {padding:9px 10px 6px}
+  .tt-heading h1 {font-size:22px}
+  .tt-heading select {font-size:13px}
+  .tt-tools {padding:0 10px 8px; gap:5px}
+  .tt-panel button:not(.tt-slot,.tt-block,.tt-connection) {font-size:12px; padding:6px 8px; min-height:40px; gap:4px}
+  .tt-switch {padding:4px 10px; justify-content:space-between; border-bottom:1px solid var(--line)}
+  .tt-foot {padding:7px 10px; font-size:11px}
+  .tt-grid {--ruler:54px}
+  .tt-choices button {font-size:14px; padding:6px}
+  dialog:has(#yt-input,#yt-review,#tt-edit) {padding:15px; margin:auto; width:calc(100vw - 16px)}
+  #yt-review article {padding:5px 9px 10px}
+  #yt-review .tt-actions {bottom:-15px; gap:6px}
+  #yt-review .tt-actions button {padding-inline:7px; font-size:13px}
+  #yt-review .tt-fields:not(.yt-timing) {display:block}
+  .yt-timing {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .yt-timing label:first-child {grid-column:1/-1}
+  .tt-fields input,.tt-fields select {min-width:0; padding-inline:6px}
+}
+@media (max-width:370px) {
+  .tt-panel button:not(.tt-slot,.tt-block,.tt-connection) {font-size:11px; padding-inline:6px}
+  .tt-tools svg {display:none}
+  .tt-heading h1 {font-size:20px}
+}
+.tt-heading label.inline-field {max-width:none}
+.tt-connection {
+  position:absolute; left:6px; right:6px; max-width:calc(100% - 12px); height:28px; min-height:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px;
+  display:block; text-align:left; padding:4px 6px; background:var(--panel);
+  color:var(--amber); border:1px dashed currentColor; border-radius:6px;
+}
+.tt-connection[data-kind=fits] {color:var(--water)}
+.tt-connection[data-kind=missed] {color:var(--danger)}
+.tt-col button.tt-connection {padding:4px 6px;min-height:0}
+.tt-date-line {color:var(--muted);font-size:14px}
