@@ -1,8 +1,32 @@
 import {analyzeYoutube, youtubeUrl} from "./core/youtube-analysis.js";
-import {analyzeLocalVideo} from "./core/video-captions.js";
+import {analyzeLocalVideo, readVideoDraft} from "./core/video-captions.js";
+import {effective, name as placeName} from "./core/model.js";
+import {placeMatcher} from "./core/place-search.js";
+
+// Look up only on request, and keep each branch's stable identity and source.
+export function videoBranches(api, query) {
+  const term = query.trim();
+  if (!term) return [];
+  const match = placeMatcher(term);
+  if (!match) return [];
+  const hits = [], seen = new Set();
+  function consider(place, saved, version) {
+    if (!place || seen.has(place.key)) return;
+    seen.add(place.key);
+    const address = place.address?.ja || place.address?.en;
+    if (!address || place.operatingStatus?.value === "closed") return;
+    const rank = match(place);
+    if (rank >= 0) hits.push({place, saved, version, address, rank});
+  }
+  for (const entry of api.getState().places || []) consider(effective(entry), true, entry.sourceRef?.datasetVersion);
+  for (const place of api.getPlaces?.() || []) consider(place, false);
+  return hits.sort((a,b)=>a.rank-b.rank || Number(b.saved)-Number(a.saved)).slice(0,8);
+}
 
 const byId = id => document.getElementById(id);
 const stamp = seconds => Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2,"0");
+const warningText = warnings => warnings.slice(0,5).map(warning => warning.trim().slice(0,300)).filter(Boolean).join(" ");
+const evidenceText = entries => entries.map(({seconds,text}) => `[${stamp(seconds)}] ${text}`).join("\n");
 
 // A playback position never sets the travel clock. Dates outside this trip
 // have no default destination. The user must assign them or skip the row.
@@ -12,19 +36,32 @@ export function videoSchedule(api) {
   const controller = new AbortController();
   const dialog = byId("dialog");
   modal("Video to timetable", `<section id="yt-input">
-    <div class="tt-choices"><button aria-pressed="true" id="yt-online">YouTube link</button><button aria-pressed="false" id="yt-local">Video file or captions</button></div>
+    <div class="tt-choices"><button type="button" aria-pressed="true" id="yt-local">On device</button><button type="button" aria-pressed="false" id="yt-online">YouTube with Gemini</button></div>
     <form autocomplete="off">
-      <fieldset id="yt-remote">
+      <fieldset id="yt-remote" hidden disabled>
         <label>Public YouTube link<input id="yt-link" inputmode="url" placeholder="https://youtu.be/…" required></label>
         <p>Gemini compares the scenes with speech and any captions you provide. Google receives the public link and captions and may use them to improve its products. Your trip stays here.</p>
         <label>Gemini key for this request<input type="password" id="yt-key" autocomplete="off" maxlength="256" required></label>
         <label class="check"><input type="checkbox" required id="yt-consent">I’m using a free-tier project with billing off.</label>
-        <small>Planner can’t check billing. The key isn’t saved. For a key-free option, choose Video file or captions.</small>
+        <small>Planner can’t check billing. The key isn’t saved. Choose On device to read a file or captions without a key.</small>
       </fieldset>
-      <fieldset id="yt-device" hidden disabled>
-        <label>Video on this device<input id="yt-file" type="file" accept="video/*"></label>
-        <p>Your file stays here. Reading Japanese and English text from up to 12 frames loads a 9 MB recognition tool from jsDelivr. Add captions below for the spoken words.</p>
-        <small>Captions alone work offline. Stops with only one source need review.</small>
+      <fieldset id="yt-device">
+        <label>Mac video draft (.json)<input id="yt-draft-file" type="file" accept=".json,application/json" aria-describedby="yt-draft-help"></label>
+        <small id="yt-draft-help">Use Send to Japan Planner in Chrome or choose a saved draft to compare speech and signs. You choose which stops to add.</small>
+        <p id="yt-draft-ready" role="status"></p>
+        <button type="button" id="yt-clear-draft" hidden>Clear evidence file</button>
+        <details id="yt-no-matches" hidden>
+          <summary>Review captured evidence</summary>
+          <p id="yt-capture-warning" class="tt-warning" hidden></p>
+          <label>Speech<textarea id="yt-captured-speech" rows="4" readonly></textarea></label>
+          <label>On-screen text<textarea id="yt-captured-frames" rows="4" readonly></textarea></label>
+          <p>Copy the place names you recognize. Clear the evidence file, then paste corrected captions and retry.</p>
+        </details>
+        <details id="yt-file-box">
+          <summary>Open a video file instead</summary>
+          <label>Video on this device<input id="yt-file" type="file" accept="video/*"></label>
+          <p>Your file stays here. Reading Japanese and English text from up to 12 frames loads a 9 MB recognition tool from jsDelivr. Add captions below for the spoken words.</p>
+        </details>
       </fieldset>
       <details id="yt-caption-box"><summary>Transcript or captions</summary>
         <label>Paste text, SRT or WebVTT<textarea id="yt-text" rows="4" placeholder="00:14 We arrived at Sendai Station…"></textarea></label>
@@ -32,11 +69,13 @@ export function videoSchedule(api) {
       </details>
       <p>Draft starts on <b>${dateTitle(dates[offset].date)}</b>. Review each stop before adding it.</p>
       <p class="tt-error" role="alert"></p>
-      <div class="tt-actions"><span id="yt-progress" role="status"></span><button type="submit" id="yt-analyze" class="primary">Analyze video</button></div>
+      <div class="tt-actions"><span id="yt-progress" role="status"></span><button type="submit" id="yt-analyze" class="primary">Read on device</button></div>
     </form></section>`);
   const root = byId("yt-input"), form = root.querySelector("form"), key = byId("yt-key");
   const submit = byId("yt-analyze"), status = byId("yt-progress"), error = form.querySelector('[role="alert"]');
   const remote = byId("yt-remote"), device = byId("yt-device"), captions = byId("yt-text");
+  const draftFile = byId("yt-draft-file"), clearDraft = byId("yt-clear-draft"), draftReady = byId("yt-draft-ready");
+  const fallback = byId("yt-no-matches");
   const buttons = [byId("yt-online"),byId("yt-local")];
   const active = () => dialog.open && root.isConnected && !controller.signal.aborted;
   dialog.addEventListener("close", () => {
@@ -50,11 +89,25 @@ export function videoSchedule(api) {
     remote.hidden = remote.disabled = local;
     device.hidden = device.disabled = !local;
     buttons.forEach((button,i)=>button.setAttribute("aria-pressed",String(i===Number(local))));
-    byId("yt-caption-box").open = local;
     error.textContent = "";
     submit.textContent = local ? "Read on device" : "Analyze video";
   }
   buttons.forEach((button,i)=>button.onclick=()=>toggle(i===1));
+  draftFile.onchange = () => {
+    const selected = Boolean(draftFile.files[0]);
+    clearDraft.hidden = !selected;
+    draftReady.textContent = selected ? "Evidence file ready. Clear it to use a video file or captions instead." : "";
+    fallback.hidden = true;
+    error.textContent = "";
+  };
+  clearDraft.onclick = () => {
+    draftFile.value = "";
+    clearDraft.hidden = true;
+    draftReady.textContent = "";
+    error.textContent = "";
+    byId("yt-caption-box").open = true;
+    captions.focus();
+  };
   byId("yt-caption-file").onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
@@ -69,22 +122,40 @@ export function videoSchedule(api) {
     if (submit.disabled || !active()) return;
     const local = remote.disabled;
     error.textContent = "";
+    fallback.hidden = true;
     submit.disabled = true;
     buttons.forEach(b=>b.disabled=true);
     status.textContent = local ? "Reading places…" : "Checking video and speech…";
     try {
       const url = local ? null : youtubeUrl(byId("yt-link").value);
       const params = {transcript:captions.value, signal:controller.signal};
-      if (!local && !byId("yt-consent").checked) throw Error("Use a free-tier project or choose a video file.");
-      const pending = local ?
-        analyzeLocalVideo({...params, file:byId("yt-file").files[0], onProgress:line=>status.textContent=line}) :
-        analyzeYoutube({...params, url, apiKey:key.value});
+      if (!local && !byId("yt-consent").checked) throw Error("Use a free-tier project or choose On device.");
+      const draft = local && draftFile.files[0];
+      let pending;
+      if (draft) pending = readVideoDraft(draft, controller.signal);
+      else if (local) pending = analyzeLocalVideo({...params, file:byId("yt-file").files[0], onProgress:line=>status.textContent=line});
+      else pending = analyzeYoutube({...params, url, apiKey:key.value});
       key.value = "";
-      const stops = await pending;
+      const read = await pending;
       if (!active()) return;
-      if (!stops.length) throw Error("No named stops found. Add captions with place names or enter blocks by hand.");
+      const stops = draft ? read.stops : read;
+      const warnings = draft ? warningText(read.warnings) : "";
+      if (!stops.length) {
+        if (draft) {
+          byId("yt-captured-speech").value = evidenceText(read.speech) || "No speech captured.";
+          byId("yt-captured-frames").value = evidenceText(read.frames) || "No on-screen text captured.";
+          const captureWarning = byId("yt-capture-warning");
+          captureWarning.textContent = warnings;
+          captureWarning.hidden = !warnings;
+          fallback.open = true;
+          fallback.hidden = false;
+          throw Error("No place names matched. Review the captured evidence, then try corrected captions.");
+        }
+        byId("yt-caption-box").open = true;
+        throw Error("No named stops found. Review your captions, add place names and retry, or enter blocks by hand.");
+      }
       if (base !== getState()) throw Error("The trip changed. Close and reopen the importer.");
-      review(stops, url);
+      review(stops, {url, fromDraft:Boolean(draft), warnings});
     } catch(e) {
       if (active()) error.textContent = e.message;
     } finally {
@@ -95,7 +166,7 @@ export function videoSchedule(api) {
     }
   };
 
-  function review(stops, url) {
+  function review(stops, {url, fromDraft, warnings}) {
     const cursor = new Map();
     const items = stops.map((stop,index)=>{
       const d = dates[offset + stop.day - 1];
@@ -105,16 +176,22 @@ export function videoSchedule(api) {
       cursor.set(stop.day, (start ? timeMinute(start) : 1440) + duration + 30);
       const at = stop.seconds == null ? "" : stamp(stop.seconds);
       const link = url && (at ? url + "&t=" + stop.seconds + "s" : url);
-      const hints = [stop.uncertainty, !d ? "Choose a date within this trip." : "",
-        !stop.time && start ? "Start suggested." : "", !stop.duration ? "45 min suggested." : ""].filter(Boolean).join(" ");
+      const visualTime = fromDraft && stop.visualSeconds != null ? " · " + stamp(stop.visualSeconds) : "";
+      const speechTime = fromDraft && stop.speechSeconds != null ? " · " + stamp(stop.speechSeconds) : "";
+      const hints = [fromDraft ? (!stop.speech ? "Sign only. Check the spelling." :
+        !stop.visual ? "Speech only. Check the spelling." : "") : stop.uncertainty,
+        !d ? "Choose a date within this trip." : "",
+        !fromDraft && !stop.time && start ? "Start suggested." : "",
+        !fromDraft && !stop.duration ? "45 min suggested." : ""].filter(Boolean).join(" ");
       return `<article data-candidate="${index}">
-        <div class="yt-row"><label class="check"><input type="checkbox" name="include" ${d && !stop.uncertainty && start ? "checked":""}>Include stop ${index+1}</label>
+        <div class="yt-row"><label class="check"><input type="checkbox" name="include" ${url && d && !stop.uncertainty && start ? "checked":""}>Include stop ${index+1}</label>
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">Video ${at} ↗</a>` : at ? `<span>Video ${at}</span>` : ""}</div>
-        <div class="yt-evidence"><div><b>On screen</b> ${esc(stop.visual || "Unconfirmed")}</div>
-        <div><b>Speech or captions</b> ${esc(stop.speech || "Unconfirmed")}</div></div>
+        <div class="yt-evidence"><div><b>On screen${visualTime}</b> ${esc(stop.visual || "Unconfirmed")}</div>
+        <div><b>Speech or captions${speechTime}</b> ${esc(stop.speech || "Unconfirmed")}</div></div>
         ${hints ? `<p class="tt-warning">${esc(hints)}</p>` : ""}
         <div class="tt-fields"><label>Place<input name="place" maxlength="250" value="${esc(stop.name)}"></label>
         <label>Address or branch<input name="address" maxlength="400" value="${esc(stop.address || "")}"></label></div>
+        ${fromDraft ? '<button type="button" data-lookup>Find address</button><div data-branches aria-live="polite"></div>' : ""}
         <div class="tt-fields yt-timing"><label>Trip date<select name="date"><option value="">Choose date</option>
         ${dates.map(x=>`<option value="${x.id}" ${x===d?"selected":""}>${dateTitle(x.date)}</option>`).join("")}</select></label>
         <label>Start (JST)<input type="time" name="start" value="${start}"></label>
@@ -122,19 +199,57 @@ export function videoSchedule(api) {
       </article>`;
     });
     modal("Review video stops", `<section id="yt-review">
-      <p>${stops.length} possible ${stops.length===1?"stop":"stops"} · ${stops.length>=(url ? 30 : 60)?"Review the rest of the video separately. ":""}Confirm places and branches before including them. Suggested times allow 30 minutes between visits until you check transit.</p>
+      <p>${stops.length} possible ${stops.length===1?"stop":"stops"}. ${stops.length>=(url ? 30 : 60)?"Review the rest of the video separately. ":""}${fromDraft ? "Compare the signs and speech, then choose your stops. Video times are playback positions. The suggested schedule allows 45 minutes per visit and 30 minutes for travel." : "Confirm each branch. Suggested times allow 30 minutes between visits until you check transit."}</p>
+      ${warnings ? `<p class="tt-warning">${esc(warnings)}</p>` : ""}
       ${items.join("")}<div id="yt-result" aria-live="polite"></div><p class="tt-error" role="alert"></p>
       <div class="tt-actions"><button id="yt-check">Check transit</button><button class="primary" id="yt-save" disabled>Add blocks</button></div></section>`);
     const shell = byId("yt-review"), result = byId("yt-result"), apply = byId("yt-save");
     const message = shell.querySelector('[role="alert"]');
     dialog.scrollTop = 0;
+    byId("dialog-title").focus();
     let pending = null;
     function invalidate() {
       pending = null;
       apply.disabled = true;
       message.textContent = result.textContent = "";
     }
-    shell.oninput = shell.onchange = invalidate;
+    const linked = new Map();
+    shell.oninput = shell.onchange = event => {
+      invalidate();
+      const field = event?.target;
+      if (fromDraft && ["place","address"].includes(field?.name)) {
+        const item=field.closest("[data-candidate]");
+        if (linked.delete(item) && field.name==="place") item.querySelector('[name="address"]').value="";
+        item.querySelector("[data-branches]").replaceChildren();
+      }
+    };
+    shell.onclick = event => {
+      const lookup = event.target.closest("[data-lookup]");
+      if (!lookup) return;
+      const item = lookup.closest("[data-candidate]"), box = item.querySelector("[data-branches]");
+      const name = item.querySelector('[name="place"]'), address = item.querySelector('[name="address"]');
+      const choices = videoBranches(api, name.value);
+      box.replaceChildren();
+      const info = document.createElement("p");
+      info.textContent = choices.length ? "Choose the exact branch. Edit the name to narrow the list." :
+        "No address found in saved places or loaded catalogues. Edit the place name or enter the address.";
+      box.append(info);
+      for (const choice of choices) {
+        const label = placeName(choice.place), button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label + " · " + choice.address + (choice.saved ? " · Saved" : "") +
+          (choice.place.operatingStatus?.value==="relocated" ? " · May have moved" : "");
+        button.onclick = () => {
+          invalidate();
+          linked.set(item,choice);
+          name.value=label;
+          address.value=choice.address;
+          box.textContent="Linked to " + (choice.saved ? "your saved place." : "the place catalogue.");
+          lookup.focus();
+        };
+        box.append(button);
+      }
+    };
     byId("yt-check").onclick = () => {
       invalidate();
       const groups = new Map();
@@ -147,10 +262,14 @@ export function videoSchedule(api) {
           if (!id) throw Error("Choose a trip date for " + stop.name + ".");
           const name = field("place").value.trim();
           if (!name) throw Error("Enter a place name for each selected stop.");
-          const source = url ? url + (stop.seconds == null ? "" : "&t=" + stop.seconds + "s") : "Local video or captions";
+          let source = "Local video or captions";
+          if (url) source = url + (stop.seconds == null ? "" : "&t=" + stop.seconds + "s");
+          if (fromDraft) source = "Mac video evidence" + (stop.seconds == null ? "" : " · playback " + stamp(stop.seconds));
           const notes = [source,stop.uncertainty ? "Review · "+stop.uncertainty : ""].filter(Boolean).join("\n");
           if (!groups.has(id)) groups.set(id,[]);
-          groups.get(id).push({name, address:field("address").value,
+          const choice=linked.get(item);
+          groups.get(id).push({...(choice ? {place:choice.place,version:choice.version ?? api.sourceVersion(choice.place)} :
+            {name, address:field("address").value}),
             start:timeMinute(field("start").value),duration:Number(field("duration").value),notes});
         }
         if (!groups.size) throw Error("Select at least one stop to check.");

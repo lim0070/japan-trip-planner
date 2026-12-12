@@ -1,5 +1,5 @@
 const PREFIX = "japan-trip-planner-shell-",
-  CACHE = PREFIX + "v62";
+  CACHE = PREFIX + "v63";
 const FILES = [
   "./",
   "index.html",
