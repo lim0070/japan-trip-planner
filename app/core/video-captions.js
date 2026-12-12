@@ -9,9 +9,9 @@ const playback = /^\[?(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)(?:[.,](\d{1,3}))?\]?(?:
 const visitClock = /(?:\b(at|by|from|around|arrive|arriving)\s+|午前|午後)?\b([01]?\d|2[0-3])[:時]([0-5]\d)(?:分|\s*[ap]\.?m\.?|\s*JST)?/iu;
 const clockBeforeName = new RegExp(visitClock.source + "(?:に|へ|から)?", visitClock.flags);
 const dayHeading = /^(?:day\s*(\d{1,2})\b|(\d{1,2})日目)\s*[:·.、–—-]?\s*/iu;
-const eastAsianPlace = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー々・A-Z0-9]{1,50}?(?:[駅站]前|バス停|駅|站|神社|大社|お寺|寺|公[園园]|美[術术][館馆]|水族[館馆]|[動动]物[園园]|展望台|天守閣|[温溫]泉|商店街|博物[館馆]|市[場场]|空港|[機机][場场]|ラーメン店|本店|支店|カフェ|旅[館馆]|ホテル|城|庭[園园]|朝市)/gu;
+const eastAsianPlace = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー々・A-Z0-9]{1,50}?(?:[駅站]前|バス停|駅|站|神社|大社|お寺|寺|公[園园]|美[術术][館馆]|水族[館馆]|[動动]物[園园]|展望台|天守閣|[温溫]泉|商店街|博物[館馆]|市[場场]|空港|[機机][場场]|ラーメン店|本店|支店|カフェ|旅[館馆]|ホテル|城|庭[園园]|朝市)(?!(?:前|下|上|口|公[園园])?[駅站])/gu;
 // Common travel clauses before a name. Keep particles inside names such as 道の駅.
-const eastAsianLead = /今日は|きょうは|今朝は|それから|続いて|つづいて|次は|まずは?|最後に|(?:電車|地下鉄|バス|新幹線|徒歩)で|に着いて|(?:で)?乗り換えて|(?:から)?出発して|(?:我哋|我們|我们)?(?:今天|今日|而家|現在|现在)(?:從|从|到|在|喺|去)?|(?:搭|坐|乘|乘坐)(?:電車|电车|地鐵|地铁|巴士|公交|新幹線|新干线)(?:去|到|往)?|(?:跟住|接[著着]|然[後后]|之[後后]|最後|最后)(?:再)?(?:去|到|往)?|前往|抵[達达]|參觀|参观|遊覽|游览|^\s*(?:從|从|喺|去|到|在|往)(?=\p{Script=Han})/gu;
+const eastAsianLead = /今日は|きょうは|今朝は|それから|続いて|つづいて|次は|まずは?|最後に|(?:電車|地下鉄|バス|新幹線|徒歩)で|に着いて|(?:で)?乗り換えて|(?:から)?出発して|(?:我哋|我們|我们)?(?:今天|今日|而家|現在|现在)(?:從|从|到|在|喺|去)?|(?:搭|坐|乘|乘坐)(?:電車|电车|地鐵|地铁|巴士|公交|新幹線|新干线)(?:去|到|往)?|(?:跟[住著着]|接[著着]|然[後后]|之[後后]|最後|最后)(?:再|就)?(?:去|到|往)?|前往|抵[達达]|參觀|参观|遊覽|游览|^\s*(?:從|从|喺|去|到|在|往)(?=\p{Script=Han})/gu;
 const englishPlaceKind = "Station|Shrine|Temple|Park|Market|Gardens?|Castle|Museum|Tower|Observatory|Onsen|Aquarium|Airport|Mall|Outlets?|Hotel|Cafe|Café|Restaurant|Street|Ropeway|Beach|Bus Stop|Bridge|Palace|Zoo|Hall";
 const englishPlace = new RegExp(String.raw`(?:[\p{Lu}\d][\p{L}\d'’-]*\s+){1,6}(?:${englishPlaceKind})\b`, "gu");
 const spokenEnglishPlace = new RegExp(String.raw`\b(?:from|to|at|via|visit(?:ing|ed)?|left)\s+((?:(?!(?:the|a|an|to|at|from|via|our|this|by|and|then)\b)[\p{L}\d][\p{L}\d'’-]*\s+){1,5}?(?:${englishPlaceKind}))\b`, "giu");
