@@ -32,7 +32,8 @@ const evidenceText = entries => entries.map(({seconds,text}) => `[${stamp(second
 // have no default destination. The user must assign them or skip the row.
 export function videoSchedule(api) {
   const {modal, getState, getDay, days, esc, dateTitle, plan, report, save, clock, timeMinute} = api;
-  const base = getState(), dates = days(), offset = dates.indexOf(getDay());
+  const base = getState(), dates = days(), selectedDay = getDay()?.id;
+  const offset = Math.max(0, dates.findIndex(day => day.id === selectedDay));
   const controller = new AbortController();
   const dialog = byId("dialog");
   modal("Video to timetable", `<section id="yt-input">
@@ -155,7 +156,7 @@ export function videoSchedule(api) {
         throw Error("No named stops found. Review your captions, add place names and retry, or enter blocks by hand.");
       }
       if (base !== getState()) throw Error("The trip changed. Close and reopen the importer.");
-      review(stops, {url, fromDraft:Boolean(draft), warnings});
+      review(stops, {url, fromDraft:Boolean(draft), warnings, omitted:draft ? read.omitted : 0});
     } catch(e) {
       if (active()) error.textContent = e.message;
     } finally {
@@ -166,7 +167,7 @@ export function videoSchedule(api) {
     }
   };
 
-  function review(stops, {url, fromDraft, warnings}) {
+  function review(stops, {url, fromDraft, warnings, omitted}) {
     const cursor = new Map();
     const items = stops.map((stop,index)=>{
       const d = dates[offset + stop.day - 1];
@@ -178,8 +179,8 @@ export function videoSchedule(api) {
       const link = url && (at ? url + "&t=" + stop.seconds + "s" : url);
       const visualTime = fromDraft && stop.visualSeconds != null ? " · " + stamp(stop.visualSeconds) : "";
       const speechTime = fromDraft && stop.speechSeconds != null ? " · " + stamp(stop.speechSeconds) : "";
-      const hints = [fromDraft ? (!stop.speech ? "Sign only. Check the spelling." :
-        !stop.visual ? "Speech only. Check the spelling." : "") : stop.uncertainty,
+      const hints = [fromDraft ? (!stop.speech ? "Sign only. Check the spelling and branch." :
+        !stop.visual ? "Speech only. Check the spelling and branch." : "Confirm the exact branch before including.") : stop.uncertainty,
         !d ? "Choose a date within this trip." : "",
         !fromDraft && !stop.time && start ? "Start suggested." : "",
         !fromDraft && !stop.duration ? "45 min suggested." : ""].filter(Boolean).join(" ");
@@ -196,10 +197,12 @@ export function videoSchedule(api) {
         ${dates.map(x=>`<option value="${x.id}" ${x===d?"selected":""}>${dateTitle(x.date)}</option>`).join("")}</select></label>
         <label>Start (JST)<input type="time" name="start" value="${start}"></label>
         <label>Minutes<input type="number" name="duration" min="1" max="1440" value="${duration}"></label></div>
+        ${fromDraft ? '<button type="button" data-preview>Preview this stop</button><div data-preview-result aria-live="polite"></div>' : ""}
       </article>`;
     });
     modal("Review video stops", `<section id="yt-review">
-      <p>${stops.length} possible ${stops.length===1?"stop":"stops"}. ${stops.length>=(url ? 30 : 60)?"Review the rest of the video separately. ":""}${fromDraft ? "Compare the signs and speech, then choose your stops. Video times are playback positions. The suggested schedule allows 45 minutes per visit and 30 minutes for travel." : "Confirm each branch. Suggested times allow 30 minutes between visits until you check transit."}</p>
+      <p>${stops.length} possible ${stops.length===1?"stop":"stops"}. ${fromDraft ? "Compare signs and speech, then preview a stop on its own against your saved day. Video times are playback positions. Suggested times use 45-minute visits and 30-minute gaps before any route check." : "Confirm each branch. Suggested times allow 30 minutes between visits until you check transit."}</p>
+      ${omitted ? `<p>Showing 60 candidates from across the clip, with priority for names supported by speech and signs. ${omitted} additional candidates were left out. Review a shorter section for more.</p>` : !fromDraft && stops.length>=(url ? 30 : 60) ? "<p>Review the rest of the video separately.</p>" : ""}
       ${warnings ? `<p class="tt-warning">${esc(warnings)}</p>` : ""}
       ${items.join("")}<div id="yt-result" aria-live="polite"></div><p class="tt-error" role="alert"></p>
       <div class="tt-actions"><button id="yt-check">Check transit</button><button class="primary" id="yt-save" disabled>Add blocks</button></div></section>`);
@@ -208,6 +211,7 @@ export function videoSchedule(api) {
     dialog.scrollTop = 0;
     byId("dialog-title").focus();
     let pending = null;
+    let shownPreview = null;
     function invalidate() {
       pending = null;
       apply.disabled = true;
@@ -217,13 +221,52 @@ export function videoSchedule(api) {
     shell.oninput = shell.onchange = event => {
       invalidate();
       const field = event?.target;
+      if (field?.name !== "include") clearPreview();
       if (fromDraft && ["place","address"].includes(field?.name)) {
         const item=field.closest("[data-candidate]");
         if (linked.delete(item) && field.name==="place") item.querySelector('[name="address"]').value="";
         item.querySelector("[data-branches]").replaceChildren();
       }
     };
+    function clearPreview() {
+      if (shownPreview) shownPreview.textContent = "";
+      shownPreview = null;
+    }
+    function readBlock(item) {
+      const field = name => item.querySelector(`[name="${name}"]`);
+      const stop = stops[item.dataset.candidate];
+      const day = dates.find(d => d.id === field("date").value);
+      if (!day) throw Error("Choose a trip date for " + stop.name + ".");
+      const name = field("place").value.trim();
+      if (!name) throw Error("Enter a place name.");
+      let source = "Local video or captions";
+      if (url) source = url + (stop.seconds == null ? "" : "&t=" + stop.seconds + "s");
+      if (fromDraft) source = "Mac video evidence" + (stop.seconds == null ? "" : " · playback " + stamp(stop.seconds));
+      const notes = [source,stop.uncertainty ? "Review · "+stop.uncertainty : ""].filter(Boolean).join("\n");
+      const choice = linked.get(item);
+      const destination = choice ? {place:choice.place,version:choice.version ?? api.sourceVersion(choice.place)} :
+        {name, address:field("address").value};
+      return {day, change:{...destination, start:timeMinute(field("start").value), duration:Number(field("duration").value), notes}};
+    }
+    function previewStop(item) {
+      clearPreview();
+      const box = item.querySelector("[data-preview-result]");
+      shownPreview = box;
+      try {
+        if (base !== getState()) throw Error("The trip changed. Reopen this draft against the latest trip.");
+        const {day,change} = readBlock(item);
+        const proposal = plan(day,[change]);
+        const index = proposal.rows.findIndex(row => row.id === proposal.ids[0]);
+        const legs = [proposal.rows[index]?.leg, proposal.rows[index + 1]?.leg].filter(Boolean);
+        const verdict = !proposal.canApply ? "Timing conflict" : legs.some(leg=>leg.status === "check") ? "Travel needs checking" :
+          legs.length ? "Checked connections fit" : "No adjacent visits to check";
+        box.innerHTML = `<p><strong>${verdict}</strong> · ${dateTitle(day.date)}</p><p>Checks this stop alone against the saved day. Estimated walks and uncovered routes need confirmation.</p>` +
+          (legs.length || proposal.issues.length ? report(day,proposal,false,false) : "");
+      } catch (e) { box.textContent = e.message; }
+    }
     shell.onclick = event => {
+      const preview = event.target.closest("[data-preview]");
+      if (preview) { previewStop(preview.closest("[data-candidate]")); return; }
       const lookup = event.target.closest("[data-lookup]");
       if (!lookup) return;
       const item = lookup.closest("[data-candidate]"), box = item.querySelector("[data-branches]");
@@ -241,6 +284,7 @@ export function videoSchedule(api) {
           (choice.place.operatingStatus?.value==="relocated" ? " · May have moved" : "");
         button.onclick = () => {
           invalidate();
+          clearPreview();
           linked.set(item,choice);
           name.value=label;
           address.value=choice.address;
@@ -254,23 +298,12 @@ export function videoSchedule(api) {
       invalidate();
       const groups = new Map();
       try {
+        if (base !== getState()) throw Error("The trip changed. Reopen this draft against the latest trip.");
         for (const item of shell.querySelectorAll("[data-candidate]")) {
-          const field = n => item.querySelector('[name="'+n+'"]');
-          if (!field("include").checked) continue;
-          const stop = stops[item.dataset.candidate];
-          const id = field("date").value;
-          if (!id) throw Error("Choose a trip date for " + stop.name + ".");
-          const name = field("place").value.trim();
-          if (!name) throw Error("Enter a place name for each selected stop.");
-          let source = "Local video or captions";
-          if (url) source = url + (stop.seconds == null ? "" : "&t=" + stop.seconds + "s");
-          if (fromDraft) source = "Mac video evidence" + (stop.seconds == null ? "" : " · playback " + stamp(stop.seconds));
-          const notes = [source,stop.uncertainty ? "Review · "+stop.uncertainty : ""].filter(Boolean).join("\n");
-          if (!groups.has(id)) groups.set(id,[]);
-          const choice=linked.get(item);
-          groups.get(id).push({...(choice ? {place:choice.place,version:choice.version ?? api.sourceVersion(choice.place)} :
-            {name, address:field("address").value}),
-            start:timeMinute(field("start").value),duration:Number(field("duration").value),notes});
+          if (!item.querySelector('[name="include"]').checked) continue;
+          const {day,change} = readBlock(item);
+          if (!groups.has(day.id)) groups.set(day.id,[]);
+          groups.get(day.id).push(change);
         }
         if (!groups.size) throw Error("Select at least one stop to check.");
         let valid = true, missing = 0, total = 0;

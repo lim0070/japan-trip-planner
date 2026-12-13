@@ -1,5 +1,6 @@
 // Read captions without a provider. Playback positions are never itinerary times.
 import winter from "./winter-transit-data.js";
+import {shortlist} from "./video-places.js";
 
 const maxStops = 60;
 const maxFrames = 12;
@@ -9,13 +10,16 @@ const playback = /^\[?(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)(?:[.,](\d{1,3}))?\]?(?:
 const visitClock = /(?:\b(at|by|from|around|arrive|arriving)\s+|午前|午後)?\b([01]?\d|2[0-3])[:時]([0-5]\d)(?:分|\s*[ap]\.?m\.?|\s*JST)?/iu;
 const clockBeforeName = new RegExp(visitClock.source + "(?:に|へ|から)?", visitClock.flags);
 const dayHeading = /^(?:day\s*(\d{1,2})\b|(\d{1,2})日目)\s*[:·.、–—-]?\s*/iu;
-const eastAsianPlace = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー々・A-Z0-9]{1,50}?(?:[駅站]前|バス停|駅|站|神社|大社|お寺|寺|公[園园]|美[術术][館馆]|水族[館馆]|[動动]物[園园]|展望台|天守閣|[温溫]泉|商店街|博物[館馆]|市[場场]|空港|[機机][場场]|ラーメン店|本店|支店|カフェ|旅[館馆]|ホテル|城|庭[園园]|朝市)(?!(?:前|下|上|口|公[園园])?[駅站])/gu;
+const eastAsianPlaceKind = "[駅站]前|バス停|駅|站|神社|大社|お寺|寺|公[園园]|美[術术][館馆]|水族[館馆]|[動动]物[園园]|展望台|天守閣|[温溫]泉|商店街|博物[館馆]|市[場场]|空港|[機机][場场]|ラーメン店|本店|支店|カフェ|旅[館馆]|ホテル|城|庭[園园]|朝市";
+const eastAsianPlace = new RegExp(String.raw`[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー々・A-Z0-9]{1,50}?(?:${eastAsianPlaceKind})(?!(?:前|下|上|口|公[園园])?[駅站])`, "gu");
 // Common travel clauses before a name. Keep particles inside names such as 道の駅.
 const eastAsianLead = /今日は|きょうは|今朝は|それから|続いて|つづいて|次は|まずは?|最後に|(?:電車|地下鉄|バス|新幹線|徒歩)で|に着いて|(?:で)?乗り換えて|(?:から)?出発して|(?:我哋|我們|我们)?(?:今天|今日|而家|現在|现在)(?:從|从|到|在|喺|去)?|(?:搭|坐|乘|乘坐)(?:電車|电车|地鐵|地铁|巴士|公交|新幹線|新干线)(?:去|到|往)?|(?:跟[住著着]|接[著着]|然[後后]|之[後后]|最後|最后)(?:再|就)?(?:去|到|往)?|前往|抵[達达]|參觀|参观|遊覽|游览|^\s*(?:從|从|喺|去|到|在|往)(?=\p{Script=Han})/gu;
 const englishPlaceKind = "Station|Shrine|Temple|Park|Market|Gardens?|Castle|Museum|Tower|Observatory|Onsen|Aquarium|Airport|Mall|Outlets?|Hotel|Cafe|Café|Restaurant|Street|Ropeway|Beach|Bus Stop|Bridge|Palace|Zoo|Hall";
 const englishPlace = new RegExp(String.raw`(?:[\p{Lu}\d][\p{L}\d'’-]*\s+){1,6}(?:${englishPlaceKind})\b`, "gu");
 const spokenEnglishPlace = new RegExp(String.raw`\b(?:from|to|at|via|visit(?:ing|ed)?|left)\s+((?:(?!(?:the|a|an|to|at|from|via|our|this|by|and|then)\b)[\p{L}\d][\p{L}\d'’-]*\s+){1,5}?(?:${englishPlaceKind}))\b`, "giu");
 const knownEnglishPlace = /\b(?:Tokyo Station|Ueno Station|Sens[oō]-?ji Temple)\b/giu;
+const placeEnding = new RegExp(String.raw`(?:${eastAsianPlaceKind}|\b(?:${englishPlaceKind}))$`, "iu");
+const splitSentences = /(?<=[。！？!?])|\.\s+|(?:→|->|⇒|;|、次は)/u;
 const stopAliases = new Map();
 for (const stop of winter.stops) {
   for (const alias of [stop.name, ...stop.aliases]) stopAliases.set(alias.normalize("NFKC").toLowerCase(), stop.id);
@@ -70,21 +74,24 @@ function clock(text) {
   return String(hour).padStart(2, "0") + ":" + match[3];
 }
 
-function namesIn(text, visual) {
+function namesIn(text, visual, draft = false) {
   const line = text.replace(clockBeforeName, " ").replace(/\s+/gu, " ").trim()
     .replace(/(?<=[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]) (?=[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}])/gu, "")
     .replace(/(?:下一站|下[個个]站)(?:是|到)?/gu, " ")
     .replace(/^(?:(?:first|then|next|finally)\b|stop\s*\d+|まずは?|続いて|次は|最後に)\s*[,.:、-]?\s*/iu, "")
     .replace(/^(?:at|from|to|visiting|visit|arriving at)\s+/iu, "");
   if (stopAliases.has(line.normalize("NFKC").toLowerCase())) return [line];
-  const asian = [...line.matchAll(eastAsianPlace)].map(match => {
+  const asian = [...line.matchAll(eastAsianPlace)].flatMap(match => {
     const phrase = match[0];
+    const next = line[match.index + phrase.length] ?? "";
+    if (draft && ((phrase.endsWith("城") && /[市區区鎮镇]/u.test(next)) ||
+        (phrase.endsWith("站") && /[台務务長长點点房口]/u.test(next)))) return [];
     // Preserve the actual spelling. Only remove recognized surrounding words.
     const lead = [...phrase.matchAll(eastAsianLead)].at(-1);
     let start = lead ? lead.index + lead[0].length : 0;
     if (!lead && match.index > 0 && /[駅站寺]/u.test(line[match.index - 1]) &&
         /^(?:と|へ|に|や|を)(?=[\p{Script=Han}\p{Script=Katakana}])/u.test(phrase)) start = 1;
-    return { index: match.index + start, name: phrase.slice(start) };
+    return [{ index: match.index + start, name: phrase.slice(start) }];
   }).filter(({name}) => name.length >= 2 && !/^(?:下一站|下個站|车站|車站|駅|お寺|ホテル|公園|公园)$/u.test(name));
   const names = [...line.matchAll(englishPlace)].map(match => ({ index: match.index, name: match[0] }));
   const contextualEnglish = [...line.matchAll(knownEnglishPlace)].map(match => ({index: match.index, name: match[0]}));
@@ -101,13 +108,13 @@ function namesIn(text, visual) {
   const title = (named?.[1] ?? line).split(/\s+(?:at|for|to|and|where|before|in|around|is|was)\s+|[.,!?。！？、]|\s+[—–-]\s+/iu)[0].trim();
   if (title.length < 2 || title.length > 80 || /^(?:intro|outro|welcome|subscribe|day|music|lunch|breakfast|dinner|next|the |our |a |this |we |i |that |my |you |and |it )/iu.test(title)) return [];
   const words = title.split(" ");
-  const titleCase = !visual && words.length <= 5 && words.every(word => /^\p{Lu}[\p{L}\d'’-]*$/u.test(word));
+  const titleCase = (!visual || draft) && words.length <= 5 && words.every(word => /^\p{Lu}[\p{L}\d'’-]*$/u.test(word));
   const japaneseTitle = /^[\p{Script=Han}\p{Script=Katakana}ー々・]{2,18}$/u.test(title);
   if (named || (title === line && (titleCase || japaneseTitle))) return [title];
   return [];
 }
 
-function extract(cues, visual = false, useVisitTimes = true) {
+function extract(cues, visual = false) {
   const stops = [];
   for (const { text, day, seconds } of cues) {
     if (!text) continue;
@@ -116,13 +123,13 @@ function extract(cues, visual = false, useVisitTimes = true) {
       if (stops.at(-1)?.day === day) stops.at(-1).address = address[1].slice(0, 400);
       continue;
     }
-    for (const sentence of text.split(/(?<=[。！？!?])|\.\s+|(?:→|->|⇒|;|、次は)/u)) {
+    for (const sentence of text.split(splitSentences)) {
       const names = namesIn(sentence, visual);
       const stay = sentence.match(/(?:stay(?:ed)?(?: here)?(?: for)?|spent|spend|visit for|滞在)\s*(\d{1,3})\s*(minutes?|mins?|分|hours?|時間)/iu);
       const minutes = stay ? Number(stay[1]) * (/^h|時間/iu.test(stay[2]) ? 60 : 1) : 0;
       for (const name of names) {
         const prev = stops.at(-1);
-        const time = useVisitTimes && names.length === 1 ? clock(sentence) : "";
+        const time = names.length === 1 ? clock(sentence) : "";
         if (prev && identity(prev.name) === identity(name) && prev.day === day &&
             (prev.seconds === null || seconds === null || Math.abs(prev.seconds - seconds) <= evidenceWindow) &&
             (!time || !prev.time || time === prev.time)) {
@@ -130,7 +137,7 @@ function extract(cues, visual = false, useVisitTimes = true) {
           continue;
         }
         const evidence = sentence.trim().slice(0, 300);
-        stops.push({ name, address: "", day, seconds, time, duration: useVisitTimes && minutes > 0 && minutes <= 720 && names.length === 1 ? minutes : null,
+        stops.push({ name, address: "", day, seconds, time, duration: minutes > 0 && minutes <= 720 && names.length === 1 ? minutes : null,
           visual: visual ? evidence : "", speech: visual ? "" : evidence,
           visualSeconds: visual ? seconds : null, speechSeconds: visual ? null : seconds });
         if (stops.length >= maxStops) return stops;
@@ -143,16 +150,13 @@ function extract(cues, visual = false, useVisitTimes = true) {
 // Match evidence from the same playback window. Names from different frames
 // remain separate suggestions when the location cannot be reconciled.
 export function videoCandidates(transcript, frames = []) {
-  return compareEvidence(captionCues(transcript), frames);
-}
-
-function compareEvidence(cues, frames, useVisitTimes = true) {
-  const stops = extract(cues, false, useVisitTimes);
-  const timed = useVisitTimes ? cues.filter(cue => cue.seconds !== null) : [];
+  const cues = captionCues(transcript);
+  const stops = extract(cues);
+  const timed = cues.filter(cue => cue.seconds !== null);
   for (const frame of frames) {
     const day = timed.findLast(cue => cue.seconds <= frame.seconds)?.day ?? 1;
     const lines = frame.text.split(/\r?\n/u).map(text => ({text, seconds: frame.seconds, day}));
-    for (const seen of extract(lines, true, useVisitTimes)) {
+    for (const seen of extract(lines, true)) {
       const matches = stops.filter(stop => identity(stop.name) === identity(seen.name) && stop.day === day &&
         (stop.seconds === null || Math.abs(stop.seconds - frame.seconds) <= evidenceWindow));
       if (matches.length === 1) {
@@ -169,14 +173,126 @@ function compareEvidence(cues, frames, useVisitTimes = true) {
     }
   }
   if (stops.every(stop => stop.seconds !== null)) stops.sort((a, b) => a.seconds - b.seconds);
-  return stops.map(stop => {
-    const flags = ["Confirm the place and branch."];
-    if (!stop.visual) flags.push("Transcript only. The name may be misheard.");
-    if (!stop.speech) flags.push("Frame text only. The name may be misread.");
-    if (!stop.time) flags.push("Choose a start time.");
-    if (!stop.duration) flags.push("45 min suggested.");
-    return { ...stop, duration: stop.duration ?? 45, uncertainty: flags.join(" ") };
-  });
+  return stops.map(reviewStop);
+}
+
+function reviewStop(stop) {
+  const flags = ["Confirm the place and branch."];
+  if (!stop.visual) flags.push("Transcript only. The name may be misheard.");
+  if (!stop.speech) flags.push("Frame text only. The name may be misread.");
+  if (!stop.time) flags.push("Choose a start time.");
+  if (!stop.duration) flags.push("45 min suggested.");
+  return { ...stop, duration: stop.duration ?? 45, uncertainty: flags.join(" ") };
+}
+
+const explicitPlace = /^place[ \t]*[:：][ \t]*([\s\S]*)$/iu;
+const recommendations = /^(?:up next|recommended(?:\s+videos?|\s+for you)?|related videos?|suggested videos?|more videos?)\b|^(?:推薦(?:影片|視頻|视频)|[为為]你推薦|[为為]你推荐|相關影片|相关视频|接[下著着][來来]播放|即將播放|おすすめ|関連動画|次の動画)/iu;
+const playerText = /^(?:(?:play|pause|mute|unmute|subtitles|captions|settings|chapters|share|subscribe|comments|autoplay|fullscreen|watch later)\s*(?:[:：·|（(]|$)|\d[\d,.\s]*\s*(?:views?\b|likes?\b|[次人](?:[觀观]看|播放)|回視聴)|[\d:]+\s*\/\s*[\d:]+$|(?:播放|暫停|暂停|字幕|自動播放|自动播放|稍[後后][觀观]看|訂[閱阅]|订阅|全螢幕|全屏|チャンネル登録|共有|再生|一時停止|全画面)\s*(?:[:：·|（(]|$))/iu;
+const trainChatter = /^(?:the (?:next|last) stop is|next stop\s*[:：]|the train is (?:now )?(?:approaching|arriving|delayed)|doors? (?:open|close)|請(?:小心|勿|在|注意)|请(?:小心|勿|在|注意)|(?:本站|下一站|下[個个]站)(?:係|是|[为為]|將|将|即|到|[:：])|(?:本次|本班)?(?:列[車车]|[電电][車车]|車|车)(?:即將|即将|將會|将会|正在|已[經经]|到站|延[誤误]|停[駛驶])|(?:次は|まもなく)\s*.+(?:駅です|に到着)|列車はまもなく)/iu;
+const sentenceFragment = /(?:我哋|我們|我们|你哋|佢[哋係]|唔[知係使]|喺度|[呢嗰][個个度間间]|[這这那][個个裡里邊边間间]|可以|其[實实]|就快|等陣|一[陣阵]|好多|要搭|返去|行[過过]去|係咪|原[來来]|有冇|有沒有|有没有|算係|出[發发]點|(?:即將|即将|即刻).{0,3}到|嘅(?:[車车]?站|寺|店)|(?:^|\s)(?:you|we|they|just|actually|maybe|minutes?)\b)/iu;
+const genericPlace = /^(?:(?:本|新|同一|另一|[這这那每][個个]?|前[面方]|[後后]面|附近|普通|地[鐵铁]|高[鐵铁]|[火電电][車车]|[起終终][點点]|[總总]|[转轉换換]乘|[轉转][車车]|公[車车]|公交|巴士|下一|下[個个]|[到進进出落過过上入]|[上下落][車车]|抵[達达])[車车]?[站駅]|[車车]站|[站駅]前|附近的?.+|我的.+|hotel|airport|station|bus stop|park|temple|[測测][試试]|景[點点])$/iu;
+const visitCue = /\b(?:arriv(?:e|ed) at|return(?:ed)? to|came back to|visit(?:ed)?|stopped at|we left)\b|(?:返到|再次(?:到|去)|重返|到[達达]|[參参][觀观]|に戻|に着[いく]|へ行|から出発)/iu;
+
+function selectDraftStops(speech, frames, duration) {
+  const entries = [
+    ...speech.map(cue => ({...cue, channel:"speech"})),
+    ...frames.map(cue => ({...cue, channel:"visual"})),
+  ].sort((a,b) => a.seconds - b.seconds);
+  const scenes = [], latest = new Map();
+  for (const { seconds, text, channel } of entries) {
+    const visual = channel === "visual";
+    const timeKey = visual ? "visualSeconds" : "speechSeconds";
+    let recommendationsTail = false;
+    for (const raw of text.split(/\r?\n/u)) {
+      const line = raw.trim();
+      const label = line.match(explicitPlace);
+      const explicit = Boolean(label);
+      const supplied = label?.[1].trim();
+      if (explicit && (!supplied || supplied.length > 250 || !/[\p{L}\p{N}]/u.test(supplied) ||
+          /[\p{Cc}\p{Zl}\p{Zp}]|^(?:[a-z][a-z0-9+.-]*:\/\/|(?:javascript|data):)/iu.test(supplied))) continue;
+      // An explicit annotation can follow OCR noise from the same frame.
+      if (visual && recommendations.test(line)) recommendationsTail = true;
+      if (!explicit && (!line || recommendationsTail || playerText.test(line))) continue;
+      for (const part of explicit ? [line] : line.split(splitSentences)) {
+        if (!explicit && trainChatter.test(part.trim())) continue;
+        for (const name of explicit ? [supplied] : namesIn(part, visual, true)) {
+          const known = stopAliases.has(name.normalize("NFKC").toLowerCase());
+          if (!explicit && !known && (genericPlace.test(name) || sentenceFragment.test(name) || recommendations.test(name) || playerText.test(name))) continue;
+          const key = identity(name);
+          let scene = latest.get(key);
+          if (!scene || seconds - scene.first > evidenceWindow) {
+            scene = { key, first:seconds, name, speech:"", visual:"", speechSeconds:null, visualSeconds:null,
+              repeatedSign:false, named:false, visit:false, explicitChannel:null };
+            scenes.push(scene);
+            latest.set(key, scene);
+          }
+          scene.named ||= explicit || known || placeEnding.test(name);
+          scene.visit ||= !visual && visitCue.test(part);
+          if (visual && scene.visualSeconds !== null && seconds - scene.visualSeconds >= 1) scene.repeatedSign = true;
+          if (explicit && (!scene.explicitChannel || (scene.explicitChannel === "visual" && !visual))) {
+            scene.name = name;
+            scene.explicitChannel = channel;
+          }
+          if (!scene[channel] || (explicit && !explicitPlace.test(scene[channel]))) {
+            scene[channel] = part.trim().slice(0,300);
+            scene[timeKey] = seconds;
+            if (!visual && !scene.explicitChannel) scene.name = name;
+          }
+        }
+      }
+    }
+  }
+
+  // Balance the review limit across the whole clip. Each time window gives
+  // its first slots to corroborated names, then legible signs, then speech.
+  const windowCount = Math.max(1, Math.min(12, Math.ceil(duration / 120)));
+  const buckets = Array.from({length:windowCount}, () => []);
+  const series = new Map();
+  for (const [order, scene] of scenes.entries()) {
+    const both = Boolean(scene.visual && scene.speech);
+    if (!scene.named && !both && !scene.repeatedSign) continue;
+    const seconds = scene.speechSeconds ?? scene.visualSeconds;
+    const bucket = duration ? Math.min(windowCount - 1, Math.floor(seconds * windowCount / duration)) : 0;
+    const score = scene.explicitChannel ? 5 : both ? 4 : scene.visual ? (scene.named ? 3 : 2) : 1;
+    const use = series.get(scene.key) ?? [];
+    use.push({scene,seconds,score,order,bucket});
+    series.set(scene.key,use);
+  }
+  let eligible = 0;
+  for (const uses of series.values()) {
+    // A weak title recurring across the clip is likely fixed player text.
+    // Keep independently evidenced returns, or one named occurrence for review.
+    const persistent = uses.length >= 4 && new Set(uses.map(use => use.bucket)).size >= 4;
+    let retained = uses;
+    if (persistent) {
+      retained = uses.filter(({scene}) => scene.explicitChannel || scene.visit ||
+        (scene.visual && scene.speech && scene.visual !== scene.speech));
+      if (!retained.length) retained = uses.filter(({scene}) => scene.named).sort((a,b) => b.score - a.score).slice(0,1);
+    }
+    for (const use of retained) {
+      buckets[use.bucket].push(use);
+      eligible++;
+    }
+  }
+  for (const bucket of buckets) bucket.sort((a,b) => b.score - a.score || a.seconds - b.seconds || a.order - b.order);
+  const selected = [];
+  // Explicit Mac annotations get room before the raw guesses fill the review.
+  for (const explicit of [true,false]) {
+    if (selected.length === maxStops) break;
+    const windows = buckets.map(bucket => bucket.filter(({scene}) => Boolean(scene.explicitChannel) === explicit));
+    const target = Math.min(maxStops, selected.length + windows.reduce((sum, window) => sum + window.length, 0));
+    for (let index = 0; selected.length < target; index++) {
+      for (const window of windows) {
+        if (window[index]) selected.push(window[index]);
+        if (selected.length === target) break;
+      }
+    }
+  }
+  const stops = selected.sort((a,b) => a.seconds - b.seconds || a.order - b.order).map(({scene, seconds}) => reviewStop({
+    name:scene.name, address:"", day:1, seconds, time:"", duration:null,
+    visual:scene.visual, speech:scene.speech, visualSeconds:scene.visualSeconds, speechSeconds:scene.speechSeconds,
+  }));
+  return {stops, omitted:eligible - selected.length};
 }
 
 export async function readVideoDraft(file, signal) {
@@ -211,9 +327,37 @@ export async function readVideoDraft(file, signal) {
       previous = entry.seconds;
     }
   }
-  const cues = speech.flatMap(({ seconds, text }) =>
-    (text.match(/[^\r\n]+/gu) ?? []).map(line => ({ seconds, text: line, day: 1 })));
-  return { stops: compareEvidence(cues, frames, false), speech, frames, warnings };
+  // Older full-tab captures may include a recommendation rail repeated over
+  // unrelated scenes. Prefer the extension's stricter, full-clip shortlist
+  // when persistent overlays are present. Never replace explicit annotations.
+  if (frames.length>=30 && durationSeconds>60 &&
+      ![...speech,...frames].some(row=>/(?:^|\n)\s*Place\s*[:：]/iu.test(row.text))) {
+    const counts=new Map();
+    for(const frame of frames){
+      for(const text of new Set(frame.text.split(/\r?\n/u).map(s=>s.trim()).filter(s=>s.length>=4))){
+        counts.set(text,(counts.get(text)||0)+1);
+      }
+    }
+    const persistent=new Set([...counts].filter(([,n])=>n>=Math.max(10,frames.length*.14)).map(([name])=>name));
+    if(persistent.size) {
+      const cleaned=frames.map(({text,seconds})=>({seconds,text:text.split(/\r?\n/u)
+        .filter(t=>!persistent.has(t.trim())).join("\n")}));
+      const picks=shortlist({...draft,frames:cleaned});
+      const visits=picks.filter(p=>!p.optional);
+      if (picks.length) {
+        const stops=(visits.length?visits:picks).map(p=>reviewStop({
+          day:1, name:p.name, seconds:p.at, address:"", time:"",duration:null,
+          visual:p.frame?.quote||"",visualSeconds:p.frame?.at??null,
+          speech:p.disagree?"":p.speech?.quote||"",speechSeconds:p.disagree?null:p.speech?.at??null
+        }));
+        const notes=[...warnings,"Repeated background text was filtered. Check the original for missing stops and stations."];
+        for(const p of visits.filter(p=>p.disagree).slice(0,5))
+          notes.push("Confirm the spelling of "+p.name+". Speech suggests "+p.speech.name+".");
+        return {stops,omitted:0,speech,frames,warnings:notes};
+      }
+    }
+  }
+  return { ...selectDraftStops(speech, frames, durationSeconds), speech, frames, warnings };
 }
 
 // The published Apache-2.0 Tesseract core includes WebAssembly. Only these

@@ -32,19 +32,18 @@ export function createTimetablePanel(api) {
     if (!total) return "Check transit";
     return fits === total ? total + (total === 1 ? " leg fits" : " legs fit") : (total - fits) + " to check";
   }
-  function report(d, p, full = false) {
+  function report(d, p, full = false, links = true) {
     const html = p.rows.map((r,i) => {
       const l = r.leg;
       if (!l || (!full && !p.ids.includes(r.id) && !p.ids.includes(p.rows[i - 1].id))) return "";
-      const timing = plannedTiming(d.date, l.ready);
-      const j = jorudanForPlaces(l.from, l.to, timing);
-      const maps = googleDirectionLink(M.placeRouteEndpoint(l.from), M.placeRouteEndpoint(l.to), "train");
+      const j = links && jorudanForPlaces(l.from, l.to, plannedTiming(d.date, l.ready));
+      const maps = links && googleDirectionLink(M.placeRouteEndpoint(l.from), M.placeRouteEndpoint(l.to), "train");
       return `<li class="tt-leg" data-status="${l.status}">
         <strong>${labels[l.status]}</strong> ${esc(p.rows[i-1].name)} → ${esc(r.name)}
         <div>${esc(l.text)}</div>
-        <div class="tt-links">${l.source && /^https:\/\//.test(l.source) ? `<a href="${esc(l.source)}" target="_blank" rel="noopener noreferrer">Timetable source</a>` : ""}
+        ${links ? `<div class="tt-links">${l.source && /^https:\/\//.test(l.source) ? `<a href="${esc(l.source)}" target="_blank" rel="noopener noreferrer">Timetable source</a>` : ""}
         ${j !== jorudanHome ? `<a href="${esc(j)}" target="_blank" rel="noopener noreferrer">Check Jorudan</a>` : ""}
-        <a href="${esc(maps)}" target="_blank" rel="noopener noreferrer">Google Maps transit</a></div></li>`;
+        <a href="${esc(maps)}" target="_blank" rel="noopener noreferrer">Google Maps transit</a></div>` : ""}</li>`;
     }).join("");
     return `<div class="tt-report">${p.issues.map(x=>`<p class="tt-error">${esc(x)}</p>`).join("")}
       ${html ? `<ul>${html}</ul>` : '<p class="muted">Add a second place to check public transport.</p>'}</div>`;
